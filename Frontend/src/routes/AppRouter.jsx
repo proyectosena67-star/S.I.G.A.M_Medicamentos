@@ -12,17 +12,31 @@ import PacientesPage from "../modules/PacientesPage";
 import { MODULOS, menuParaRol } from "../utils/modulos";
 import PaginaPendiente from "./PaginaPendiente";
 import RutaProtegida from "./RutaProtegida";
+import UsuariosPage from "../modules/UsuariosPage";
+import CambiarPasswordModal from "../modules/CambiarPasswordModal";
+import CronogramaPage from "../modules/CronogramaPage";
+import AplicacionPage from "../modules/AplicacionPage";
 
 const PAGINAS = {
   "/pacientes": PacientesPage,
   "/medicamentos": MedicamentosPage,
   "/lotes": LotesPage,
+  "/usuarios": UsuariosPage,
   "/dispensaciones": DispensacionesPage,
-  "/ordenes": OrdenesPage, // <--- ¡Añadido aquí correctamente!
-};
+  "/ordenes": OrdenesPage,
+  "/cronograma": CronogramaPage,
+  "/aplicaciones": AplicacionPage,
+};  
 
 function LayoutConSesion() {
   const { usuario, cerrarSesion } = useAuth();
+
+  // Si el usuario tiene la bandera de cambio obligatorio activa, 
+  // bloqueamos la interfaz y mostramos el modal de cambio de clave.
+  if (usuario && usuario.debe_cambiar_password) {
+    return <CambiarPasswordModal />;
+  }
+
   return <MainLayout menu={menuParaRol(usuario.rol)} usuario={usuario} onSalir={cerrarSesion} />;
 }
 

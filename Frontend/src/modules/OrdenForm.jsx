@@ -1,197 +1,329 @@
-import { useEffect, useState } from "react";
-import Alert from "../components/UI/Alert";
+import { useState, useEffect } from "react";
 import Button from "../components/UI/Button";
 import Input from "../components/UI/Input";
-import { ordenService } from "../services/ordenService";
-import { formatearFecha } from "../utils/formatos";
-import OrdenForm from "./OrdenForm";
+import Alert from "../components/UI/Alert";
+import { api } from "../services/api";
+import { pacienteService } from "../services/pacienteService";
+import { medicamentoService } from "../services/medicamentoService";
 
-// Lista simulada o de API de enfermeros disponibles para asignar
-const ENFERMEROS_DISPONIBLES = [
-  { id: 10, nombre: "Marta Ríos" },
-  { id: 11, nombre: "Juan Camilo Vega" },
-  { id: 12, nombre: "Lucía Méndez" },
-];
-
-export default function OrdenesPage() {
-  const [ordenes, setOrdenes] = useState([]);
-  const [busqueda, setBusqueda] = useState("");
-  const [modalAbierto, setModalAbierto] = useState(false);
-  const [cargando, setCargando] = useState(true);
-  const [error, setError] = useState("");
-  const [mensajeExito, setMensajeExito] = useState("");
-
-  // Obtenemos el usuario autenticado para validar su rol
-  const usuarioActual = JSON.parse(localStorage.getItem("usuario") || "{}");
+export default function OrdenForm({ onCerrar, onGuardado }) {
+  const [pacientes, setPacientes] = useState([]);
+  const [medicamentosCatalogo, setMedicamentosCatalogo] = useState([]);
+  const [lotesCatalogo, setLotesCatalogo] = useState([]);
   
-  // Verificamos si es médico o enfermero jefe
-  const esMedico = usuarioActual.rol === "MEDICO" || usuarioActual.id_rol === 1;
-  const esEnfermeroJefe = usuarioActual.rol === "ENFERMERO_JEFE" || usuarioActual.rol === "ENFERMERA" || usuarioActual.id_rol === 2; // Ajusta según tu base de datos
+  const [idPaciente, setIdPaciente] = useState("");
+  const [detallesOrden, setDetallesOrden] = useState("");
+  
+  const [medicamentosOrden, setMedicamentosOrden] = useState([
+    {
+      id_medicamento: "",
+      id_via: "",
+      id_presentacion: "",
+      dosis_cantidad: "",
+      dosis_unidad: "mg",
+      frecuencia_horas: 8,
+      total_aplicaciones: 3,
+      observaciones: ""
+    }
+  ]);
 
-  const cargarDatos = async () => {
-    setCargando(true);
+  const [cargando, setCargando] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    async function cargarCatalogos() {
+      try {
+        const [listaPacientes, listaMedicamentos, listaLotes] = await Promise.all([
+          pacienteService.listar(),
+          medicamentoService.listar(),
+          api.get("/lotes")
+        ]);
+
+        const asegurarArray = (res) => {
+          if (Array.isArray(res)) return res;
+          if (res && Array.isArray(res.data)) return res.data;
+          if (res && Array.isArray(res.rows)) return res.rows;
+          return [];
+        };
+
+        setPacientes(asegurarArray(listaPacientes));
+        setMedicamentosCatalogo(asegurarArray(listaMedicamentos));
+        setLotesCatalogo(asegurarArray(listaLotes));
+      } catch (err) {
+        console.error("Error al cargar catálogos:", err);
+        setError("No se pudieron cargar los datos iniciales y catálogos.");
+      }
+    }
+    cargarCatalogos();
+  }, []);
+
+  const agregarMedicamentoItem = () => {
+    setMedicamentosOrden([
+      ...medicamentosOrden,
+      {
+        id_medicamento: "",
+        id_via: "",
+        id_presentacion: "",
+        dosis_cantidad: "",
+        dosis_unidad: "mg",
+        frecuencia_horas: 8,
+        total_aplicaciones: 3,
+        observaciones: ""
+      }
+    ]);
+  };
+
+  const eliminarMedicamentoItem = (index) => {
+    if (medicamentosOrden.length === 1) return;
+    setMedicamentosOrden(medicamentosOrden.filter((_, i) => i !== index));
+  };
+
+  const actualizarItem = (index, campo, valor) => {
+    const nuevaLista = [...medicamentosOrden];
+    nuevaLista[index][campo] = valor;
+
+    // Al seleccionar el medicamento, buscamos su lote asociado de forma automática y silenciosa
+    if (campo === "id_medicamento") {
+      const loteEncontrado = lotesCatalogo.find(
+        (l) => String(l.id_medicamento) === String(valor)
+      );
+
+      if (loteEncontrado) {
+        nuevaLista[index].id_via = loteEncontrado.id_via ? Number(loteEncontrado.id_via) : 1;
+        nuevaLista[index].id_presentacion = loteEncontrado.id_presentacion ? Number(loteEncontrado.id_presentacion) : 1;
+      } else {
+        // Valores por defecto seguros si el lote no se encuentra en memoria
+        nuevaLista[index].id_via = 1;
+        nuevaLista[index].id_presentacion = 1;
+      }
+    }
+
+    setMedicamentosOrden(nuevaLista);
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
     setError("");
+
+    if (!idPaciente) {
+      setError("Debe seleccionar un paciente.");
+      return;
+    }
+
+    if (medicamentosOrden.length === 0) {
+      setError("Debe agregar al menos un medicamento a la orden.");
+      return;
+    }
+
+    for (const [i, item] of medicamentosOrden.entries()) {
+      if (!item.id_medicamento) {
+        setError(`Seleccione el medicamento #${i + 1}`);
+        return;
+      }
+      if (!item.dosis_cantidad || Number(item.dosis_cantidad) <= 0) {
+        setError(`La cantidad de dosis para el medicamento #${i + 1} debe ser mayor a 0.`);
+        return;
+      }
+    }
+
+    setCargando(true);
     try {
-      const datos = await ordenService.listar();
-      setOrdenes(Array.isArray(datos) ? datos : []);
-    } catch (fallo) {
-      setError(fallo.message || "No se pudieron cargar las órdenes médicas.");
+      const datosEnvio = {
+        id_paciente: Number(idPaciente),
+        ...(detallesOrden && detallesOrden.trim() !== "" && { detalles: detallesOrden.trim() }),
+        medicamentos: medicamentosOrden.map(item => {
+          // Aseguramos que vía y presentación se envíen con datos válidos del lote o un respaldo por defecto
+          const idViaFinal = item.id_via ? Number(item.id_via) : 1;
+          const idPresFinal = item.id_presentacion ? Number(item.id_presentacion) : 1;
+
+          const medicamentoObj = {
+            id_medicamento: Number(item.id_medicamento),
+            id_via: idViaFinal,
+            id_presentacion: idPresFinal,
+            dosis_cantidad: Number(item.dosis_cantidad),
+            dosis_unidad: item.dosis_unidad,
+            frecuencia_horas: Number(item.frecuencia_horas),
+            total_aplicaciones: Number(item.total_aplicaciones),
+          };
+
+          if (item.observaciones && item.observaciones.trim() !== "") {
+            medicamentoObj.observaciones = item.observaciones.trim();
+          }
+
+          return medicamentoObj;
+        })
+      };
+
+      await api.post("/ordenes", datosEnvio);
+      onGuardado();
+    } catch (err) {
+      setError(err.message || "Error al registrar la orden médica.");
     } finally {
       setCargando(false);
     }
   };
 
-  useEffect(() => {
-    cargarDatos();
-  }, []);
-
-  const manejarAsignacion = async (idOrden, idEnfermero) => {
-    try {
-      // Aquí puedes llamar a tu servicio para actualizar el enfermero asignado de la orden
-      // await ordenService.asignarEnfermero(idOrden, idEnfermero);
-      setMensajeExito("Orden asignada al enfermero correctamente.");
-      setTimeout(() => setMensajeExito(""), 3000);
-    } catch (err) {
-      setError("No se pudo asignar la orden al enfermero.");
-    }
-  };
-
-  const ordenesFiltradas = ordenes.filter((orden) => {
-    const texto = busqueda.toLowerCase().trim();
-    if (!texto) return true;
-    return [
-      orden.paciente,
-      orden.medico,
-      orden.estado,
-      orden.diagnostico
-    ].some((campo) => String(campo ?? "").toLowerCase().includes(texto));
-  });
-
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "24px", backgroundColor: "#f1f5f9", padding: "24px", minHeight: "100vh", borderRadius: "16px" }}>
-      {/* Cabecera Principal */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", backgroundColor: "#ffffff", padding: "20px 24px", borderRadius: "12px", border: "1px solid #cbd5e1", boxShadow: "0 1px 3px rgba(0,0,0,0.04)" }}>
-        <div>
-          <h1 style={{ fontSize: "22px", fontWeight: "700", color: "#0f172a", margin: 0 }}>
-            Órdenes Médicas
-          </h1>
-          <p style={{ fontSize: "13px", color: "#64748b", margin: "4px 0 0 0" }}>
-            {esMedico 
-              ? "Gestión de prescripciones y seguimiento clínico de pacientes." 
-              : "Panel de supervisión, seguimiento y asignación de órdenes médicas."}
-          </p>
+    <div style={{ position: "fixed", top: 0, left: 0, width: "100%", height: "100%", backgroundColor: "rgba(0,0,0,0.5)", display: "flex", justifyContent: "center", alignItems: "center", zIndex: 1000, padding: "20px" }}>
+      <div style={{ backgroundColor: "#fff", borderRadius: "12px", width: "100%", maxWidth: "800px", maxHeight: "90vh", overflowY: "auto", padding: "24px", boxShadow: "0 4px 20px rgba(0,0,0,0.15)" }}>
+        
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px", borderBottom: "1px solid #e2e8f0", paddingBottom: "12px" }}>
+          <h2 style={{ margin: 0, fontSize: "1.25rem", color: "#0f172a" }}>Nueva Orden Médica</h2>
+          <Button tipo="button" variante="secundario" tamano="sm" onClick={onCerrar}>Cerrar</Button>
         </div>
 
-        {/* El botón de crear nueva orden se oculta para el enfermero jefe */}
-        {esMedico && (
-          <Button onClick={() => setModalAbierto(true)}>
-            + Nueva orden médica
-          </Button>
-        )}
-      </div>
+        {error && <Alert tono="error" style={{ marginBottom: "16px" }}>{error}</Alert>}
 
-      {mensajeExito && <Alert tono="exito">{mensajeExito}</Alert>}
-      {error && <Alert tono="error">{error}</Alert>}
-
-      {/* Búsqueda */}
-      <div style={{ backgroundColor: "#ffffff", padding: "16px 24px", borderRadius: "12px", border: "1px solid #cbd5e1", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "16px" }}>
-        <div style={{ width: "350px", maxWidth: "100%" }}>
-          <Input
-            etiqueta="Buscar orden"
-            placeholder="Paciente, médico, diagnóstico..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            autoComplete="off"
-          />
-        </div>
-        <div style={{ fontSize: "12px", fontWeight: "600", color: "#64748b" }}>
-          Mostrando {ordenesFiltradas.length} de {ordenes.length} órdenes
-        </div>
-      </div>
-
-      {/* Grid de Tarjetas */}
-      {cargando ? (
-        <div style={{ backgroundColor: "#ffffff", padding: "40px", textAlign: "center", borderRadius: "12px", border: "1px solid #cbd5e1", color: "#94a3b8" }}>
-          Cargando órdenes médicas...
-        </div>
-      ) : ordenesFiltradas.length > 0 ? (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: "20px" }}>
-          {ordenesFiltradas.map((orden) => (
-            <div
-              key={orden.id_orden}
-              style={{
-                backgroundColor: "#ffffff",
-                borderRadius: "12px",
-                border: "1px solid #cbd5e1",
-                boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.05)",
-                padding: "20px",
-                display: "flex",
-                flexDirection: "column",
-                justifyContent: "space-between",
-                gap: "14px"
-              }}
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+          
+          <div>
+            <label style={{ display: "block", fontSize: "0.85rem", fontWeight: "600", marginBottom: "6px", color: "#334155" }}>
+              Paciente (*)
+            </label>
+            <select
+              value={idPaciente}
+              onChange={(e) => setIdPaciente(e.target.value)}
+              style={{ width: "100%", padding: "10px", borderRadius: "8px", border: "1px solid #cbd5e1", fontSize: "0.95rem" }}
+              required
             >
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
-                  <h3 style={{ fontSize: "16px", fontWeight: "700", color: "#0f172a", margin: 0 }}>
-                    {orden.paciente || "Paciente N/A"}
-                  </h3>
-                  <span style={{ fontSize: "11px", fontWeight: "600", color: "#0369a1", backgroundColor: "#e0f2fe", padding: "2px 8px", borderRadius: "6px" }}>
-                    {orden.estado || "Activa"}
-                  </span>
-                </div>
-                <p style={{ fontSize: "12.5px", color: "#64748b", margin: "4px 0 0 0" }}>
-                  Médico: <strong>{orden.medico || "N/A"}</strong>
-                </p>
+              <option value="">Seleccione un paciente...</option>
+              {pacientes.map((p) => (
+                <option key={p.id_paciente} value={p.id_paciente}>
+                  {p.tipo_documento} {p.documento} - {p.nombres} {p.apellidos}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <Input
+              etiqueta="Detalles o Diagnóstico general"
+              placeholder="Ej. Paciente con cuadro clínico..."
+              value={detallesOrden}
+              onChange={(e) => setDetallesOrden(e.target.value)}
+            />
+          </div>
+
+          <hr style={{ border: "0", borderTop: "1px solid #e2e8f0", margin: "10px 0" }} />
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <h3 style={{ margin: 0, fontSize: "1rem", color: "#1e293b" }}>Medicamentos Prescritos</h3>
+            <Button tipo="button" variante="secundario" tamano="sm" onClick={agregarMedicamentoItem}>
+              + Agregar otro medicamento
+            </Button>
+          </div>
+
+          {medicamentosOrden.map((item, index) => (
+            <div key={index} style={{ backgroundColor: "#f8fafc", padding: "16px", borderRadius: "10px", border: "1px solid #cbd5e1", display: "flex", flexDirection: "column", gap: "12px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: "0.85rem", fontWeight: "bold", color: "#475569" }}>Medicamento #{index + 1}</span>
+                {medicamentosOrden.length > 1 && (
+                  <button type="button" onClick={() => eliminarMedicamentoItem(index)} style={{ background: "none", border: "none", color: "#dc2626", cursor: "pointer", fontSize: "0.85rem", fontWeight: "600" }}>
+                    Eliminar
+                  </button>
+                )}
               </div>
 
-              <div style={{ backgroundColor: "#f8fafc", padding: "12px", borderRadius: "8px", border: "1px solid #e2e8f0", display: "flex", flexDirection: "column", gap: "8px", fontSize: "12.5px", color: "#475569" }}>
-                <div>
-                  <span style={{ color: "#64748b" }}>Diagnóstico: </span>
-                  <span style={{ color: "#0f172a" }}>{orden.diagnostico || "Sin diagnóstico registrado"}</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", paddingTop: "4px", borderTop: "1px solid #e2e8f0" }}>
-                  <span style={{ color: "#64748b" }}>Fecha:</span>
-                  <span style={{ fontWeight: "600", color: "#0f172a" }}>{formatearFecha(orden.fecha_orden)}</span>
-                </div>
+              {/* Selector de medicamento limpio a lo ancho */}
+              <div>
+                <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "600", marginBottom: "4px" }}>Medicamento (*)</label>
+                <select
+                  value={item.id_medicamento}
+                  onChange={(e) => actualizarItem(index, "id_medicamento", e.target.value)}
+                  style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
+                  required
+                >
+                  <option value="">Seleccione fármaco del catálogo...</option>
+                  {medicamentosCatalogo.map((m) => (
+                    <option key={m.id_medicamento} value={m.id_medicamento}>
+                      {m.nombre_generico} ({m.nombre_comercial})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-                {/* Sección de asignación visible para Enfermero Jefe */}
-                <div style={{ paddingTop: "6px", borderTop: "1px solid #e2e8f0" }}>
-                  <label style={{ display: "block", fontSize: "11.5px", fontWeight: "600", color: "#334155", marginBottom: "4px" }}>
-                    Asignar a Enfermero(a):
-                  </label>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "600", marginBottom: "4px" }}>Dosis por toma (*)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="Ej. 500"
+                    value={item.dosis_cantidad}
+                    onChange={(e) => actualizarItem(index, "dosis_cantidad", e.target.value)}
+                    style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
+                    required
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "600", marginBottom: "4px" }}>Unidad de Dosis (*)</label>
                   <select
-                    defaultValue={orden.id_enfermero || ""}
-                    onChange={(e) => manejarAsignacion(orden.id_orden, e.target.value)}
-                    style={{ width: "100%", padding: "6px 8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "12px", backgroundColor: "#fff" }}
+                    value={item.dosis_unidad}
+                    onChange={(e) => actualizarItem(index, "dosis_unidad", e.target.value)}
+                    style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
+                    required
                   >
-                    <option value="">Seleccionar enfermero...</option>
-                    {ENFERMEROS_DISPONIBLES.map((enf) => (
-                      <option key={enf.id} value={enf.id}>{enf.nombre}</option>
-                    ))}
+                    <option value="mg">mg</option>
+                    <option value="ml">ml</option>
+                    <option value="cc">cc</option>
+                    <option value="g">g</option>
+                    <option value="tabletas">tabletas</option>
                   </select>
                 </div>
               </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "600", marginBottom: "4px" }}>Frecuencia (horas)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={item.frecuencia_horas}
+                    onChange={(e) => actualizarItem(index, "frecuencia_horas", e.target.value)}
+                    style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
+                    required
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "600", marginBottom: "4px" }}>Total Aplicaciones</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={item.total_aplicaciones}
+                    onChange={(e) => actualizarItem(index, "total_aplicaciones", e.target.value)}
+                    style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "600", marginBottom: "4px" }}>Observaciones específicas</label>
+                <input
+                  type="text"
+                  placeholder="Ej. Administrar con abundante agua"
+                  value={item.observaciones}
+                  onChange={(e) => actualizarItem(index, "observaciones", e.target.value)}
+                  style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
+                />
+              </div>
+
             </div>
           ))}
-        </div>
-      ) : (
-        <div style={{ backgroundColor: "#ffffff", padding: "40px", textAlign: "center", borderRadius: "12px", border: "1px solid #cbd5e1", color: "#94a3b8" }}>
-          {busqueda ? "Ninguna orden coincide con la búsqueda." : "No se encontraron órdenes médicas registradas."}
-        </div>
-      )}
 
-      {modalAbierto && esMedico && (
-        <OrdenForm
-          onCerrar={() => setModalAbierto(false)}
-          onGuardado={() => {
-            setModalAbierto(false);
-            cargarDatos();
-            setMensajeExito("Orden médica registrada con éxito.");
-            setTimeout(() => setMensajeExito(""), 4000);
-          }}
-        />
-      )}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "12px", marginTop: "10px" }}>
+            <Button tipo="button" variante="secundario" onClick={onCerrar}>Cancelar</Button>
+            <button 
+              type="submit"
+              disabled={cargando}
+              style={{ padding: "10px 20px", borderRadius: "8px", border: "none", background: "#2C5FAD", color: "#fff", fontWeight: "600", cursor: "pointer" }}
+            >
+              {cargando ? "Guardando..." : "Guardar Orden Médica"}
+            </button>
+          </div>
+
+        </form>
+      </div>
     </div>
   );
 }

@@ -60,6 +60,12 @@ class UsuarioRepository extends RepositorioBase<Usuario> {
   async actualizarPassword(id: number, passwordHash: string, ejecutor: Ejecutor = pool): Promise<void> {
     await ejecutor.query(`UPDATE usuarios SET password_hash = $1 WHERE id_usuario = $2`, [passwordHash, id]);
   }
+  async actualizarDebeCambiarPassword(idUsuario: number, debeCambiar: boolean): Promise<void> {
+    await pool.query(
+      `UPDATE usuarios SET debe_cambiar_password = $1 WHERE id_usuario = $2`,
+      [debeCambiar, idUsuario]
+    );
+  }
 }
 
 export const usuarioRepository = new UsuarioRepository();

@@ -1,25 +1,30 @@
-import { envolver } from "../middlewares/envolver-async";
+import { Request, Response, NextFunction } from "express";
 import { aplicacionService } from "../services/aplicacion.service";
-import { leerId, responder } from "../utils/respuestas";
 
 export const aplicacionController = {
-  listar: envolver(async (req, res) => {
-    responder(res, await aplicacionService.listar(res.locals.query ?? {}, req.usuario!));
-  }),
+  async listar(req: Request, res: Response, next: NextFunction) {
+    try {
+      const usuarioReq = (req as any).usuario || {};
+      const idUsuario = Number(usuarioReq.id || usuarioReq.id_usuario || 0);
+      const rolUsuario = String(usuarioReq.rol || "");
 
-  obtener: envolver(async (req, res) => {
-    responder(res, await aplicacionService.obtener(leerId(req)));
-  }),
+      // Pasa el id y el rol al servicio para aplicar el filtro por enfermero a cargo si corresponde
+      const aplicaciones = await aplicacionService.listarAplicaciones(idUsuario, rolUsuario);
+      res.json(aplicaciones);
+    } catch (error) {
+      next(error);
+    }
+  },
 
-  asignarEnfermero: envolver(async (req, res) => {
-    const aplicacion = await aplicacionService.asignarEnfermero(leerId(req), req.body);
-    res.locals.registroId = aplicacion.id_aplicacion;
-    responder(res, aplicacion, 200, "Enfermero asignado");
-  }),
+  async cambiarEstado(req: Request, res: Response, next: NextFunction) {
+    try {
+      const idAplicacion = Number(req.params.id);
+      const { estado, observaciones } = req.body;
 
-  registrar: envolver(async (req, res) => {
-    const aplicacion = await aplicacionService.registrar(leerId(req), req.body, req.usuario!);
-    res.locals.registroId = aplicacion.id_aplicacion;
-    responder(res, aplicacion, 200, "Aplicación registrada");
-  }),
+      const resultado = await aplicacionService.actualizarEstado(idAplicacion, estado, observaciones);
+      res.json({ mensaje: "Estado de aplicación actualizado con éxito", aplicacion: resultado });
+    } catch (error) {
+      next(error);
+    }
+  }
 };

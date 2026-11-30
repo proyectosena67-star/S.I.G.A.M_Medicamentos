@@ -1,35 +1,78 @@
-import { Ejecutor, pool } from "../data/base-datos";
-import { OrdenMedica } from "../models/orden-medica.model";
+import { pool } from "../data/base-datos";
 import { FiltrosOrdenDto } from "../dtos/orden-medica.dto";
-import { RepositorioBase } from "./repositorio.base";
 
-const SELECT_ORDEN = `
-  SELECT o.id_orden, o.id_usuario, o.id_paciente, o.detalles, o.estado, o.fecha_creacion,
-         p.nombres || ' ' || p.apellidos AS paciente,
-         u.nombres || ' ' || u.apellidos AS medico
-  FROM orden_medica o
-  JOIN pacientes p ON p.id_paciente = o.id_paciente
-  JOIN usuarios u ON u.id_usuario = o.id_usuario`;
+export const ordenMedicaRepository = {
+  async listarConFiltros(filtros: FiltrosOrdenDto) {
+    let query = `
+      SELECT 
+        om.id_orden,
+        om.fecha_creacion,
+        om.estado,
+        p.id_paciente,
+        p.nombres AS paciente_nombres,
+        p.apellidos AS paciente_apellidos,
+        p.documento AS paciente_documento,
+        p.tipo_documento AS paciente_tipo_documento,
+        u.nombres AS medico_nombres,
+        u.apellidos AS medico_apellidos,
+        json_agg(
+          json_build_object(
+            'id_detalle_orden', d.id_detalle_orden,
+            'dosis_cantidad', d.dosis_cantidad,
+            'dosis_unidad', d.dosis_unidad,
+            'frecuencia_horas', d.frecuencia_horas,
+            'total_aplicaciones', d.total_aplicaciones,
+            'observaciones', d.observaciones,
+            'medicamento', m.nombre_generico,
+            'nombre_comercial', m.nombre_comercial,
+            'via', v.nombre,
+            'presentacion', pr.nombre
+          )
+        ) AS detalles_orden
+      FROM orden_medica om
+      JOIN pacientes p ON om.id_paciente = p.id_paciente
+      JOIN usuarios u ON om.id_usuario = u.id_usuario
+      LEFT JOIN detalle_orden d ON om.id_orden = d.id_orden
+      LEFT JOIN medicamentos m ON d.id_medicamento = m.id_medicamento
+      LEFT JOIN via_administracion v ON d.id_via = v.id_via
+      LEFT JOIN presentacion pr ON d.id_presentacion = pr.id_presentacion
+      GROUP BY om.id_orden, p.id_paciente, u.id_usuario
+      ORDER BY om.fecha_creacion DESC;
+    `;
 
-class OrdenMedicaRepository extends RepositorioBase<OrdenMedica> {
-  constructor() {
-    super("orden_medica", "id_orden", ["id_usuario", "id_paciente", "detalles", "estado"]);
+    const { rows } = await pool.query(query);
+    return rows;
+  },
+
+  async buscarConNombres(id: number) {
+    const query = `
+      SELECT 
+        om.id_orden,
+        om.fecha_creacion,
+        om.estado,
+        p.id_paciente,
+        p.nombres AS paciente_nombres,
+        p.apellidos AS paciente_apellidos,
+        p.documento AS paciente_documento,
+        u.nombres AS medico_nombres,
+        u.apellidos AS medico_apellidos
+      FROM orden_medica om
+      JOIN pacientes p ON om.id_paciente = p.id_paciente
+      JOIN usuarios u ON om.id_usuario = u.id_usuario
+      WHERE om.id_orden = $1;
+    `;
+    const { rows } = await pool.query(query, [id]);
+    return rows[0] || null;
+  },
+
+  async actualizar(id: number, datos: { estado?: string }) {
+    const query = `
+      UPDATE orden_medica 
+      SET estado = COALESCE($1, estado)
+      WHERE id_orden = $2
+      RETURNING *;
+    `;
+    const { rows } = await pool.query(query, [datos.estado, id]);
+    return rows[0] || null;
   }
-
-  async listarConFiltros(filtros: FiltrosOrdenDto, ejecutor: Ejecutor = pool): Promise<OrdenMedica[]> {
-    const resultado = await ejecutor.query(
-      `${SELECT_ORDEN}
-       WHERE ($1::int IS NULL OR o.id_paciente = $1) AND ($2::text IS NULL OR o.estado = $2)
-       ORDER BY o.id_orden DESC`,
-      [filtros.id_paciente ?? null, filtros.estado ?? null]
-    );
-    return resultado.rows;
-  }
-
-  async buscarConNombres(id: number, ejecutor: Ejecutor = pool): Promise<OrdenMedica | null> {
-    const resultado = await ejecutor.query(`${SELECT_ORDEN} WHERE o.id_orden = $1`, [id]);
-    return resultado.rows[0] ?? null;
-  }
-}
-
-export const ordenMedicaRepository = new OrdenMedicaRepository();
+};

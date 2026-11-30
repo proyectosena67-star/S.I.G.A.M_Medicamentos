@@ -1,25 +1,52 @@
-import { envolver } from "../middlewares/envolver-async";
+import { Request, Response, NextFunction } from "express";
 import { ordenMedicaService } from "../services/orden-medica.service";
-import { leerId, responder } from "../utils/respuestas";
 
 export const ordenMedicaController = {
-  listar: envolver(async (_req, res) => {
-    responder(res, await ordenMedicaService.listar(res.locals.query ?? {}));
-  }),
+  async listar(req: Request, res: Response, next: NextFunction) {
+    try {
+      const filtros = req.query;
+      const ordenes = await ordenMedicaService.listar(filtros);
+      res.json(ordenes);
+    } catch (error) {
+      next(error);
+    }
+  },
 
-  obtener: envolver(async (req, res) => {
-    responder(res, await ordenMedicaService.obtener(leerId(req)));
-  }),
+  async obtener(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const resultado = await ordenMedicaService.obtener(id);
+      res.json(resultado);
+    } catch (error) {
+      next(error);
+    }
+  },
 
-  crear: envolver(async (req, res) => {
-    const orden = await ordenMedicaService.crear(req.usuario!.id_usuario, req.body);
-    res.locals.registroId = orden.id_orden;
-    responder(res, orden, 201, "Orden médica creada y aplicaciones programadas");
-  }),
+async crear(req: Request, res: Response, next: NextFunction) {
+    try {
+      const usuarioReq = (req as any).usuario || {};
+      const idMedico = Number(usuarioReq.id_usuario || usuarioReq.id || 0);
+      
+      if (!idMedico) {
+        return res.status(401).json({ mensaje: "Usuario no autenticado o rol inválido" });
+      }
 
-  cambiarEstado: envolver(async (req, res) => {
-    const orden = await ordenMedicaService.cambiarEstado(leerId(req), req.body.estado);
-    res.locals.registroId = orden.id_orden;
-    responder(res, orden, 200, `Orden ${orden.estado.toLowerCase()}`);
-  }),
+      const datosOrden = req.body;
+      const nuevaOrden = await ordenMedicaService.crear(idMedico, datosOrden);
+      res.status(201).json(nuevaOrden);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async cambiarEstado(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const { estado } = req.body;
+      const ordenActualizada = await ordenMedicaService.cambiarEstado(id, estado);
+      res.json(ordenActualizada);
+    } catch (error) {
+      next(error);
+    }
+  },
 };

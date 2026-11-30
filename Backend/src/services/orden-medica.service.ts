@@ -1,18 +1,15 @@
 import { CrearOrdenDto, FiltrosOrdenDto, ItemOrdenDto } from "../dtos/orden-medica.dto";
-import { EstadoOrden } from "../config/constantes";
 import { ejecutarTransaccion } from "../data/base-datos";
-import { ErrorConflicto, ErrorNoEncontrado, ErrorSolicitudInvalida } from "../errors/errores-http";
-import { aplicacionRepository } from "../repositories/aplicacion.repository";
-import { detalleOrdenRepository } from "../repositories/detalle-orden.repository";
+import { ErrorNoEncontrado, ErrorSolicitudInvalida } from "../errors/errores-http";
 import { medicamentoRepository } from "../repositories/medicamento.repository";
-import { ordenMedicaRepository } from "../repositories/orden-medica.repository";
 import { pacienteRepository } from "../repositories/paciente.repository";
 import { viaAdministracionRepository } from "../repositories/via-administracion.repository";
-
-const MS_POR_HORA = 60 * 60 * 1000;
+import { presentacionRepository } from "../repositories/presentacion.repository";
+import { ordenMedicaRepository } from "../repositories/orden-medica.repository";
 
 async function validarItem(item: ItemOrdenDto, posicion: number): Promise<void> {
   const etiqueta = `Medicamento #${posicion}`;
+  
   const medicamento = await medicamentoRepository.buscarPorId(item.id_medicamento);
   if (!medicamento) throw new ErrorSolicitudInvalida(`${etiqueta}: el medicamento no existe`);
   if (!medicamento.estado) throw new ErrorSolicitudInvalida(`${etiqueta}: el medicamento está inactivo`);
@@ -20,70 +17,115 @@ async function validarItem(item: ItemOrdenDto, posicion: number): Promise<void> 
   const via = await viaAdministracionRepository.buscarPorId(item.id_via);
   if (!via) throw new ErrorSolicitudInvalida(`${etiqueta}: la vía de administración no existe`);
   if (!via.estado) throw new ErrorSolicitudInvalida(`${etiqueta}: la vía de administración está inactiva`);
+
+  const presentacion = await presentacionRepository.buscarPorId(item.id_presentacion);
+  if (!presentacion) throw new ErrorSolicitudInvalida(`${etiqueta}: la presentación no existe`);
+
+  if (!item.dosis_cantidad || item.dosis_cantidad <= 0) {
+    throw new ErrorSolicitudInvalida(`${etiqueta}: la cantidad de dosis debe ser mayor a 0`);
+  }
+  if (!item.dosis_unidad) {
+    throw new ErrorSolicitudInvalida(`${etiqueta}: la unidad de la dosis es obligatoria`);
+  }
 }
 
 export const ordenMedicaService = {
-  listar(filtros: FiltrosOrdenDto) {
-    return ordenMedicaRepository.listarConFiltros(filtros);
+  async listar(filtros: FiltrosOrdenDto) {
+    return await ordenMedicaRepository.listarConFiltros(filtros);
   },
 
   async obtener(id: number) {
     const orden = await ordenMedicaRepository.buscarConNombres(id);
     if (!orden) throw new ErrorNoEncontrado("Orden médica no encontrada");
-    const medicamentos = await detalleOrdenRepository.listarPorOrden(id);
-    return { ...orden, medicamentos };
+    return orden;
   },
 
-  /**
-   * Crea la orden, sus medicamentos y deja programadas todas las aplicaciones
-   * (una cada `frecuencia_horas`, `total_aplicaciones` veces) en una sola transacción.
-   */
-  async crear(idMedico: number, datos: CrearOrdenDto) {
+  async cambiarEstado(id: number, estado: string) {
+    const ordenActualizada = await ordenMedicaRepository.actualizar(id, { estado });
+    if (!ordenActualizada) throw new ErrorNoEncontrado("No se pudo actualizar el estado de la orden");
+    return ordenActualizada;
+  },
+
+  async crear(idUsuario: number, datos: CrearOrdenDto) {
+    // 1. Validaciones previas de negocio
     const paciente = await pacienteRepository.buscarPorId(datos.id_paciente);
-    if (!paciente) throw new ErrorSolicitudInvalida("El paciente indicado no existe");
-    if (!paciente.estado) throw new ErrorSolicitudInvalida("El paciente está inactivo");
+    if (!paciente) throw new ErrorNoEncontrado("El paciente especificado no existe");
 
-    for (const [indice, item] of datos.medicamentos.entries()) await validarItem(item, indice + 1);
+    if (!datos.medicamentos || datos.medicamentos.length === 0) {
+      throw new ErrorSolicitudInvalida("La orden médica debe incluir al menos un medicamento");
+    }
 
-    const idOrden = await ejecutarTransaccion(async (cx) => {
-      const orden = await ordenMedicaRepository.crear(
-        { id_usuario: idMedico, id_paciente: datos.id_paciente, detalles: datos.detalles, estado: "activa" },
-        cx
-      );
+    let posicion = 1;
+    for (const item of datos.medicamentos) {
+      await validarItem(item, posicion);
+      posicion++;
+    }
 
+    // 2. Ejecutar mediante transacción segura en base de datos
+    return await ejecutarTransaccion(async (client) => {
+      // A. Crear la orden médica principal
+      const queryOrden = `
+        INSERT INTO orden_medica (id_usuario, id_paciente, detalles, estado)
+        VALUES ($1, $2, $3, 'activa')
+        RETURNING id_orden, fecha_creacion;
+      `;
+      const resOrden = await client.query(queryOrden, [
+        idUsuario,
+        datos.id_paciente,
+        datos.detalles || null,
+      ]);
+      const idOrden = resOrden.rows[0].id_orden;
+
+      // B. Iterar e insertar cada medicamento en detalle_orden y generar las aplicaciones pendientes de programación
       for (const item of datos.medicamentos) {
-        const inicio = item.fecha_inicio ?? new Date();
-        const detalle = await detalleOrdenRepository.crear({ ...item, fecha_inicio: inicio, id_orden: orden.id_orden }, cx);
+        const queryDetalle = `
+          INSERT INTO detalle_orden (
+            id_orden, id_medicamento, id_via, id_presentacion,
+            dosis_cantidad, dosis_unidad, frecuencia_horas, 
+            total_aplicaciones, observaciones
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          RETURNING id_detalle_orden;
+        `;
+        const resDetalle = await client.query(queryDetalle, [
+          idOrden,
+          item.id_medicamento,
+          item.id_via,
+          item.id_presentacion,
+          item.dosis_cantidad,
+          item.dosis_unidad,
+          item.frecuencia_horas,
+          item.total_aplicaciones,
+          item.observaciones || null,
+        ]);
+        const idDetalleOrden = resDetalle.rows[0].id_detalle_orden;
 
-        for (let n = 0; n < item.total_aplicaciones; n++) {
-          await aplicacionRepository.crear(
-            {
-              id_detalle_orden: detalle.id_detalle_orden,
-              fecha_hora_programada: new Date(inicio.getTime() + n * item.frecuencia_horas * MS_POR_HORA),
-              estado: "pendiente",
-            },
-            cx
-          );
+        // C. Generar las aplicaciones con fecha nula en espera de que la Enfermera Jefe las programe
+        for (let i = 0; i < item.total_aplicaciones; i++) {
+          const queryAplicacion = `
+            INSERT INTO aplicacion (id_detalle_orden, fecha_hora_programada, estado)
+            VALUES ($1, NULL, 'pendiente');
+          `;
+          await client.query(queryAplicacion, [idDetalleOrden]);
         }
       }
-      return orden.id_orden;
-    });
 
-    return this.obtener(idOrden);
+      return { 
+        id_orden: idOrden, 
+        mensaje: "Orden médica creada con éxito. Las aplicaciones están listas para ser programadas por enfermería." 
+      };
+    });
   },
 
-  async cambiarEstado(id: number, estado: EstadoOrden) {
-    const orden = await ordenMedicaRepository.buscarPorId(id);
-    if (!orden) throw new ErrorNoEncontrado("Orden médica no encontrada");
-    if (orden.estado !== "activa") {
-      throw new ErrorConflicto(`La orden ya está ${orden.estado.toLowerCase()} y no se puede modificar`);
+  async actualizarTurnoOEnfermeroAsignado(idOrden: number, nuevoIdEnfermero: number, rolUsuario: string) {
+    if (rolUsuario !== "Enfermero Jefe" && rolUsuario !== "Administrador") {
+      throw new ErrorSolicitudInvalida("Acceso denegado: Solo la Enfermera Jefe puede modificar turnos o reasignar enfermeros.");
     }
-    if (estado === "activa") throw new ErrorSolicitudInvalida("La orden ya está activa");
 
-    await ejecutarTransaccion(async (cx) => {
-      await ordenMedicaRepository.actualizar(id, { estado }, cx);
-      if (estado === "cancelada") await aplicacionRepository.cancelarPendientesDeOrden(id, cx);
-    });
-    return this.obtener(id);
-  },
+    return await ejecutarTransaccion(async (client) => {
+      const query = `UPDATE orden_medica SET id_enfermero_asignado = $1 WHERE id_orden = $2`;
+      await client.query(query, [nuevoIdEnfermero, idOrden]);
+      return { mensaje: "Asignación de turno y enfermero actualizada correctamente." };
+    });    
+  }
 };

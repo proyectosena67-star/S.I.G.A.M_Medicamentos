@@ -13,8 +13,18 @@ export const authController = {
     responder(res, await authService.obtenerPerfil(req.usuario!.id_usuario));
   }),
 
-  cambiarPassword: envolver(async (req, res) => {
-    await authService.cambiarPassword(req.usuario!.id_usuario, req.body);
+cambiarPassword: envolver(async (req, res) => {
+    console.log("Cuerpo recibido en cambiarPassword:", req.body); // <-- Míralo en la terminal de Node
+    
+    // Soportamos ambos nombres por si el frontend manda camelCase o snake_case
+    const passwordActual = req.body.password_actual || req.body.passwordActual;
+    const passwordNueva = req.body.password_nueva || req.body.passwordNueva;
+
+    await authService.cambiarPassword(req.usuario!.id_usuario, {
+      password_actual: passwordActual,
+      password_nueva: passwordNueva
+    });
+
     await auditoriaService.registrar({
       id_usuario: req.usuario!.id_usuario,
       accion: "CAMBIAR_PASSWORD",

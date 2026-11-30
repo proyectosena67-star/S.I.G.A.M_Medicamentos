@@ -28,16 +28,21 @@ export const authService = {
     });
 
     const { password_hash: _omitido, ...usuarioPublico } = usuario;
+    // usuarioPublico incluye automáticamente debe_cambiar_password proveniente de la base de datos
     return { token, usuario: usuarioPublico };
   },
 
-  async obtenerPerfil(idUsuario: number) {
+async obtenerPerfil(idUsuario: number) {
     const usuario = await usuarioRepository.buscarPorId(idUsuario);
     if (!usuario) throw new ErrorNoEncontrado("Usuario no encontrado");
-    return usuario;
+    
+    // Convertimos a any o evitamos la desestructuración estricta si TypeScript se queja del nombre de la propiedad
+    const usuarioObj = usuario as any;
+    const { password_hash: _omitido, passwordHash: _omitido2, ...usuarioPublico } = usuarioObj;
+    return usuarioPublico;
   },
 
-  async cambiarPassword(idUsuario: number, datos: CambiarPasswordDto): Promise<void> {
+async cambiarPassword(idUsuario: number, datos: CambiarPasswordDto): Promise<void> {
     const hashActual = await usuarioRepository.buscarPasswordHash(idUsuario);
     if (!hashActual || !(await compararPassword(datos.password_actual, hashActual))) {
       throw new ErrorSolicitudInvalida("La contraseña actual es incorrecta");
@@ -45,19 +50,22 @@ export const authService = {
     if (datos.password_actual === datos.password_nueva) {
       throw new ErrorSolicitudInvalida("La contraseña nueva debe ser diferente a la actual");
     }
+    
+    // 1. Actualizamos el hash de la contraseña
     await usuarioRepository.actualizarPassword(idUsuario, await hashearPassword(datos.password_nueva));
+    
+    // 2. Forzamos la actualización de la bandera a false de manera directa en la base de datos
+    await usuarioRepository.actualizarDebeCambiarPassword(idUsuario, false);
   },
+
   async restablecerPasswordPorCorreo(correo: string, nuevaPassword: string): Promise<number | null> {
-  // 1. Buscar al usuario por correo usando el método real de tu repositorio
-  const usuario = await usuarioRepository.buscarPorCorreoConPassword(correo);
-  if (!usuario) return null;
+    const usuario = await usuarioRepository.buscarPorCorreoConPassword(correo);
+    if (!usuario) return null;
 
-  // 2. Hashear la nueva contraseña
-  const passwordHash = await hashearPassword(nuevaPassword);
+    const passwordHash = await hashearPassword(nuevaPassword);
+    await usuarioRepository.actualizarPassword(usuario.id_usuario, passwordHash);
+    await usuarioRepository.actualizar(usuario.id_usuario, { debe_cambiar_password: false });
 
-  // 3. Actualizar el password_hash en la base de datos
-  await usuarioRepository.actualizarPassword(usuario.id_usuario, passwordHash);
-
-  return usuario.id_usuario;
+    return usuario.id_usuario;
   },
 };
