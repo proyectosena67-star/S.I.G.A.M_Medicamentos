@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { menuParaRol } from "../utils/modulos";
+import { dashboardService } from "../services/dashboardService";
 import { 
   Users, 
   UserCheck, 
@@ -18,7 +19,6 @@ import {
   Activity
 } from "lucide-react";
 
-// Iconos y descripciones profesionales para cada ruta de acceso rápido
 const INFO_MODULOS = {
   "/usuarios": { 
     icono: <Users size={24} color="#1d4ed8" />, 
@@ -40,6 +40,10 @@ const INFO_MODULOS = {
     icono: <FileText size={24} color="#047857" />, 
     desc: "Creación y seguimiento de prescripciones médicas." 
   },
+  "/cronograma": {
+    icono: <Calendar size={24} color="#7c3aed" />,
+    desc: "Gestión de turnos y programación de horarios de enfermería."
+  },
   "/aplicaciones": { 
     icono: <Syringe size={24} color="#be123c" />, 
     desc: "Registro y control horario de administración de dosis." 
@@ -57,36 +61,55 @@ const INFO_MODULOS = {
 export default function DashboardPage() {
   const { usuario } = useAuth();
   const [fechaActual, setFechaActual] = useState(new Date());
+  const [estadisticas, setEstadisticas] = useState({
+    stockCritico: 0,
+    usuariosActivos: 0,
+    lotesPorVencer: 0,
+    ordenesActivas: 0,
+    aplicacionesPendientes: 0
+  });
 
-  // Reloj en tiempo real para la cabecera clínica
+  // Reloj en tiempo real
   useEffect(() => {
     const timer = setInterval(() => setFechaActual(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  // Extraemos los accesos permitidos para el rol actual (excluyendo el inicio "/")
+  // Cargar datos reales de la base de datos
+  useEffect(() => {
+    async function cargarKpisReales() {
+      try {
+        const datos = await dashboardService.obtenerKpis();
+        setEstadisticas(datos);
+      } catch (err) {
+        console.error("No se pudieron cargar las métricas reales", err);
+      }
+    }
+    cargarKpisReales();
+  }, []);
+
   const rolActual = usuario?.rol || "Usuario";
   const accesos = menuParaRol(rolActual).filter((elemento) => elemento.to !== "/");
 
-  // Definir métricas (KPIs) simuladas según el rol del usuario
+  // Asignar los valores reales a las tarjetas según el rol
   const obtenerKpis = () => {
     if (rolActual === "Administrador" || rolActual === "Farmacéutico") {
       return [
-        { titulo: "Stock Crítico", valor: "3", icono: <AlertTriangle size={22} color="#dc2626" />, bg: "#ffeeef" },
-        { titulo: "Usuarios Activos", valor: "24", icono: <Users size={22} color="#2563eb" />, bg: "#eff6ff" },
-        { titulo: "Lotes por Vencer", valor: "5", icono: <Package size={22} color="#d97706" />, bg: "#fef3c7" },
+        { titulo: "Stock Crítico", valor: estadisticas.stockCritico, icono: <AlertTriangle size={22} color="#dc2626" />, bg: "#ffeeef" },
+        { titulo: "Usuarios Activos", valor: estadisticas.usuariosActivos, icono: <Users size={22} color="#2563eb" />, bg: "#eff6ff" },
+        { titulo: "Lotes por Vencer", valor: estadisticas.lotesPorVencer, icono: <Package size={22} color="#d97706" />, bg: "#fef3c7" },
       ];
     }
-    if (rolActual === "Médico") {
+    if (rolActual === "Médico" || rolActual === "Enfermero Jefe") {
       return [
-        { titulo: "Mis Órdenes Generadas", valor: "5", icono: <FileText size={22} color="#059669" />, bg: "#ecfdf5" },
-        { titulo: "Mis Pacientes Asignados", valor: "4", icono: <UserCheck size={22} color="#0d9488" />, bg: "#f0fdfa" },
+        { titulo: "Órdenes Activas", valor: estadisticas.ordenesActivas, icono: <FileText size={22} color="#059669" />, bg: "#ecfdf5" },
+        { titulo: "Aplicaciones Pendientes", valor: estadisticas.aplicacionesPendientes, icono: <Clock size={22} color="#2563eb" />, bg: "#eff6ff" },
       ];
     }
-    // Para Enfermero u otros roles
+    // Para Enfermero regular
     return [
-      { titulo: "Pendientes del Día", valor: "6", icono: <Clock size={22} color="#2563eb" />, bg: "#eff6ff" },
-      { titulo: "Administradas", valor: "14", icono: <Syringe size={22} color="#059669" />, bg: "#ecfdf5" },
+      { titulo: "Aplicaciones Pendientes", valor: estadisticas.aplicacionesPendientes, icono: <Clock size={22} color="#2563eb" />, bg: "#eff6ff" },
+      { titulo: "Stock Crítico en Sistema", valor: estadisticas.stockCritico, icono: <AlertTriangle size={22} color="#dc2626" />, bg: "#ffeeef" },
     ];
   };
 
@@ -147,7 +170,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* 2. TARJETAS DE MÉTRICAS RÁPIDAS (KPIs) */}
+      {/* 2. TARJETAS DE MÉTRICAS REALES (KPIs) */}
       <div 
         style={{ 
           display: "grid", 
@@ -253,35 +276,6 @@ export default function DashboardPage() {
             </Link>
           );
         })}
-      </div>
-
-      {/* 4. SECCIÓN DE ACTIVIDAD RECIENTE O ALERTAS */}
-      <div 
-        style={{
-          backgroundColor: "white",
-          border: "1px solid #e2e8f0",
-          borderRadius: "12px",
-          padding: "24px",
-          boxShadow: "0 2px 6px rgba(0,0,0,0.04)"
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "16px" }}>
-          <Activity size={20} color="#1d4ed8" />
-          <h3 style={{ margin: 0, fontSize: "1.1rem", color: "#1e293b" }}>
-            Actividad Reciente del Sistema
-          </h3>
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", padding: "10px 12px", backgroundColor: "#f8fafc", borderRadius: "8px", fontSize: "0.9rem", color: "#334155" }}>
-            <span>Inicio de sesión exitoso ({rolActual})</span>
-            <span style={{ color: "#94a3b8", fontSize: "0.85rem" }}>Hace unos minutos</span>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", padding: "10px 12px", backgroundColor: "#f8fafc", borderRadius: "8px", fontSize: "0.9rem", color: "#334155" }}>
-            <span>Verificación de módulos autorizados cargada correctamente</span>
-            <span style={{ color: "#94a3b8", fontSize: "0.85rem" }}>Hoy</span>
-          </div>
-        </div>
       </div>
 
     </div>

@@ -11,14 +11,28 @@ export const esquemaItemOrden = z.object({
   fecha_inicio: z.coerce.date({ invalid_type_error: "Fecha de inicio inválida" }).optional(),
   observaciones: texto(1, 500).optional(),
 });
-export type ItemOrdenDto = z.infer<typeof esquemaItemOrden>;
+export interface ItemOrdenDto {
+  id_medicamento: number;
+  id_via: number;
+  id_presentacion: number;
+  dosis_cantidad: number;
+  dosis_unidad: string;
+  frecuencia_horas: number;
+  total_aplicaciones: number;
+  observaciones?: string;
+  fecha_inicio?: string | null; // Omitido por el médico, asignado por enfermería
+}
 
 export const esquemaCrearOrden = z.object({
   id_paciente: idPositivo,
   detalles: texto(1, 500).optional(),
   medicamentos: z.array(esquemaItemOrden).min(1, "La orden debe tener al menos un medicamento").max(20),
 });
-export type CrearOrdenDto = z.infer<typeof esquemaCrearOrden>;
+export interface CrearOrdenDto {
+  id_paciente: number;
+  detalles?: string;
+  medicamentos: ItemOrdenDto[];
+}
 
 export const esquemaCambiarEstadoOrden = z.object({
   estado: z.enum(ESTADOS_ORDEN, { errorMap: () => ({ message: `Estado inválido. Usa: ${ESTADOS_ORDEN.join(", ")}` }) }),

@@ -1,4 +1,3 @@
-
 CREATE TABLE IF NOT EXISTS public.roles (
     id_rol      serial4      NOT NULL,
     nombre      varchar(50)  NOT NULL,
@@ -25,6 +24,11 @@ CREATE TABLE IF NOT EXISTS public.presentacion (
     CONSTRAINT presentacion_nombre_cantidad_unidad_key UNIQUE (nombre, cantidad, unidad),
     CONSTRAINT presentacion_pkey PRIMARY KEY (id_presentacion)
 );
+
+
+-- ========================================================
+-- 2. USUARIOS Y PACIENTES
+-- ========================================================
 
 CREATE TABLE IF NOT EXISTS public.usuarios (
     id_usuario     serial4      NOT NULL,
@@ -62,6 +66,11 @@ CREATE TABLE IF NOT EXISTS public.pacientes (
     CONSTRAINT pacientes_tipo_documento_documento_key UNIQUE (tipo_documento, documento)
 );
 
+
+-- ========================================================
+-- 3. MEDICAMENTOS E INVENTARIO (LOTES)
+-- ========================================================
+
 CREATE TABLE IF NOT EXISTS public.medicamentos (
     id_medicamento     serial4      NOT NULL,
     codigo_cums        varchar(30)  NOT NULL,
@@ -94,6 +103,11 @@ CREATE TABLE IF NOT EXISTS public.lotes_medicamento (
 CREATE INDEX IF NOT EXISTS idx_lotes_medicamento ON public.lotes_medicamento USING btree (id_medicamento);
 CREATE INDEX IF NOT EXISTS idx_lotes_vence ON public.lotes_medicamento USING btree (fecha_vence);
 
+
+-- ========================================================
+-- 4. ÓRDENES MÉDICAS Y DETALLES (ACTUALIZADO CON DOSIS)
+-- ========================================================
+
 CREATE TABLE IF NOT EXISTS public.orden_medica (
     id_orden         serial4     NOT NULL,
     id_usuario       int4        NOT NULL,
@@ -110,15 +124,18 @@ CREATE INDEX IF NOT EXISTS idx_orden_medico   ON public.orden_medica USING btree
 CREATE INDEX IF NOT EXISTS idx_orden_paciente ON public.orden_medica USING btree (id_paciente);
 
 CREATE TABLE IF NOT EXISTS public.detalle_orden (
-    id_detalle_orden   serial4   NOT NULL,
-    id_orden           int4      NOT NULL,
-    id_medicamento     int4      NOT NULL,
-    id_via             int4      NOT NULL,
-    id_presentacion    int4      NOT NULL,
-    frecuencia_horas   int4      NOT NULL,
-    total_aplicaciones int4      NOT NULL,
-    fecha_inicio       timestamp NOT NULL,
-    observaciones      text      NULL,
+    id_detalle_orden   serial4         NOT NULL,
+    id_orden           int4            NOT NULL,
+    id_medicamento     int4            NOT NULL,
+    id_via             int4            NOT NULL,
+    id_presentacion    int4            NOT NULL,
+    dosis_cantidad     numeric(10, 2)  NOT NULL, -- Cantidad exacta por toma prescrita por el médico
+    dosis_unidad       varchar(20)     NOT NULL, -- Unidad de medida (mg, ml, tabletas, etc.)
+    frecuencia_horas   int4            NOT NULL,
+    total_aplicaciones int4            NOT NULL,
+    fecha_inicio       timestamp       NULL,     -- Omitido por el médico, asignado posteriormente por el Enfermero Jefe
+    observaciones      text            NULL,
+    CONSTRAINT detalle_orden_dosis_cantidad_check CHECK ((dosis_cantidad > (0)::numeric)),
     CONSTRAINT detalle_orden_frecuencia_horas_check CHECK ((frecuencia_horas > 0)),
     CONSTRAINT detalle_orden_pkey PRIMARY KEY (id_detalle_orden),
     CONSTRAINT detalle_orden_total_aplicaciones_check CHECK ((total_aplicaciones > 0)),
@@ -129,22 +146,44 @@ CREATE TABLE IF NOT EXISTS public.detalle_orden (
 );
 CREATE INDEX IF NOT EXISTS idx_detalle_orden ON public.detalle_orden USING btree (id_orden);
 
+
+-- ========================================================
+-- 5. MÓDULO DE TURNOS Y CRONOGRAMA DE ENFERMERÍA
+-- ========================================================
+
+CREATE TABLE IF NOT EXISTS public.turno_enfermeria (
+    id_turno       SERIAL PRIMARY KEY,
+    id_enfermero   INT4 NOT NULL REFERENCES public.usuarios(id_usuario),
+    fecha          DATE NOT NULL,
+    hora_inicio    TIME NOT NULL,
+    hora_fin       TIME NOT NULL,
+    estado         VARCHAR(50) NOT NULL DEFAULT 'Programado'
+);
+CREATE INDEX IF NOT EXISTS idx_turno_enfermero_fecha ON public.turno_enfermeria USING btree (id_enfermero, fecha);
+
 CREATE TABLE IF NOT EXISTS public.aplicacion (
     id_aplicacion         serial4     NOT NULL,
     id_detalle_orden      int4        NOT NULL,
-    id_enfermero          int4        NULL,
     fecha_hora_programada timestamp   NOT NULL,
     fecha_hora_aplicacion timestamp   NULL,
     estado                varchar(20) DEFAULT 'pendiente'::character varying NOT NULL,
     observacion           text        NULL,
     CONSTRAINT aplicacion_estado_check CHECK (((estado)::text = ANY ((ARRAY['pendiente'::character varying, 'administrada'::character varying, 'omitida'::character varying])::text[]))),
     CONSTRAINT aplicacion_pkey PRIMARY KEY (id_aplicacion),
-    CONSTRAINT aplicacion_id_detalle_orden_fkey FOREIGN KEY (id_detalle_orden) REFERENCES public.detalle_orden(id_detalle_orden) ON DELETE CASCADE,
-    CONSTRAINT aplicacion_id_enfermero_fkey FOREIGN KEY (id_enfermero) REFERENCES public.usuarios(id_usuario)
+    CONSTRAINT aplicacion_id_detalle_orden_fkey FOREIGN KEY (id_detalle_orden) REFERENCES public.detalle_orden(id_detalle_orden) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_aplicacion_detalle    ON public.aplicacion USING btree (id_detalle_orden);
 CREATE INDEX IF NOT EXISTS idx_aplicacion_estado     ON public.aplicacion USING btree (estado, fecha_hora_programada);
-CREATE INDEX IF NOT EXISTS idx_aplicacion_pendientes ON public.aplicacion USING btree (id_enfermero, estado, fecha_hora_programada);
+
+CREATE TABLE IF NOT EXISTS public.asignacion_aplicacion (
+    id_asignacion    SERIAL PRIMARY KEY,
+    id_aplicacion    INT4 NOT NULL REFERENCES public.aplicacion(id_aplicacion) ON DELETE CASCADE,
+    id_enfermero     INT4 NOT NULL REFERENCES public.usuarios(id_usuario),
+    id_turno         INT4 REFERENCES public.turno_enfermeria(id_turno),
+    fecha_asignacion TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    estado           VARCHAR(50) NOT NULL DEFAULT 'Asignada'
+);
+CREATE INDEX IF NOT EXISTS idx_asignacion_enfermero ON public.asignacion_aplicacion USING btree (id_enfermero);
 
 CREATE TABLE IF NOT EXISTS public.aplicacion_imagen (
     id_imagen     serial4      NOT NULL,
@@ -154,6 +193,11 @@ CREATE TABLE IF NOT EXISTS public.aplicacion_imagen (
     CONSTRAINT aplicacion_imagen_pkey PRIMARY KEY (id_imagen),
     CONSTRAINT aplicacion_imagen_id_aplicacion_fkey FOREIGN KEY (id_aplicacion) REFERENCES public.aplicacion(id_aplicacion) ON DELETE CASCADE
 );
+
+
+-- ========================================================
+-- 6. DISPENSACIONES Y AUDITORÍA
+-- ========================================================
 
 CREATE TABLE IF NOT EXISTS public.dispensaciones (
     id_dispensacion      serial4   NOT NULL,

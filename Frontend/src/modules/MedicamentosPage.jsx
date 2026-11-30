@@ -4,8 +4,27 @@ import Button from "../components/UI/Button";
 import Input from "../components/UI/Input";
 import { medicamentoService } from "../services/medicamentoService";
 import MedicamentoForm from "./MedicamentoForm";
+import { useAuth } from "../hooks/useAuth";
+
+const ROLES_SOLO_LECTURA = new Set([
+  "enfermero",
+  "medico",
+  "médico",
+  "enfermero jefe",
+]);
+
+function normalizarRol(rol) {
+  return typeof rol === "string"
+    ? rol.trim().toLowerCase().replace(/\s+/g, " ")
+    : "";
+}
 
 export default function MedicamentosPage() {
+  const { usuario } = useAuth();
+  const rolNormalizado = normalizarRol(usuario?.rol);
+  const esSoloLectura = ROLES_SOLO_LECTURA.has(rolNormalizado);
+  const puedeGestionarCatalogo = !esSoloLectura;
+
   const [medicamentos, setMedicamentos] = useState([]);
   const [busqueda, setBusqueda] = useState("");
   const [medicamentoSeleccionado, setMedicamentoSeleccionado] = useState(null);
@@ -41,11 +60,13 @@ export default function MedicamentosPage() {
   });
 
   function alAbrirCrear() {
+    if (!puedeGestionarCatalogo) return;
     setMedicamentoSeleccionado(null);
     setModalAbierto(true);
   }
 
   function alAbrirEditar(medicamento) {
+    if (!puedeGestionarCatalogo) return;
     setMedicamentoSeleccionado(medicamento);
     setModalAbierto(true);
   }
@@ -63,47 +84,77 @@ export default function MedicamentosPage() {
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "24px", backgroundColor: "#f1f5f9", padding: "24px", minHeight: "100vh", borderRadius: "16px" }}>
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "24px",
+        backgroundColor: "#f1f5f9",
+        padding: "24px",
+        minHeight: "100vh",
+        borderRadius: "16px",
+      }}
+    >
       {/* Cabecera Principal */}
-      <div style={{ 
-        display: "flex", 
-        justifyContent: "space-between", 
-        alignItems: "center", 
-        backgroundColor: "#ffffff", 
-        padding: "20px 24px", 
-        borderRadius: "12px", 
-        border: "1px solid #cbd5e1",
-        boxShadow: "0 1px 3px rgba(0,0,0,0.04)"
-      }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          backgroundColor: "#ffffff",
+          padding: "20px 24px",
+          borderRadius: "12px",
+          border: "1px solid #cbd5e1",
+          boxShadow: "0 1px 3px rgba(0,0,0,0.04)",
+        }}
+      >
         <div>
-          <h1 style={{ fontSize: "22px", fontWeight: "700", color: "#0f172a", margin: 0 }}>
-            Medicamentos
+          <h1
+            style={{
+              fontSize: "22px",
+              fontWeight: "700",
+              color: "#0f172a",
+              margin: 0,
+            }}
+          >
+            Catálogo y Disponibilidad de Medicamentos
           </h1>
           <p style={{ fontSize: "13px", color: "#64748b", margin: "4px 0 0 0" }}>
-            Administración del catálogo de medicamentos e inventario base.
+            {esSoloLectura
+              ? "Consulta de stock, presentaciones y disponibilidad farmacéutica (Modo Lectura)."
+              : "Administración del catálogo de medicamentos e inventario base."}
           </p>
         </div>
-        <Button onClick={alAbrirCrear} style={{ boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
-          + Nuevo medicamento
-        </Button>
+
+        {/* Oculto para enfermero, medico y enfermero jefe */}
+        {puedeGestionarCatalogo && (
+          <Button
+            onClick={alAbrirCrear}
+            style={{ boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}
+          >
+            + Nuevo medicamento
+          </Button>
+        )}
       </div>
 
       {mensajeExito && <Alert tono="exito">{mensajeExito}</Alert>}
       {error && <Alert tono="error">{error}</Alert>}
 
       {/* Tarjeta de Búsqueda */}
-      <div style={{ 
-        backgroundColor: "#ffffff", 
-        padding: "16px 24px", 
-        borderRadius: "12px", 
-        border: "1px solid #cbd5e1",
-        boxShadow: "0 1px 3px rgba(0,0,0,0.04)",
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: "16px"
-      }}>
+      <div
+        style={{
+          backgroundColor: "#ffffff",
+          padding: "16px 24px",
+          borderRadius: "12px",
+          border: "1px solid #cbd5e1",
+          boxShadow: "0 1px 3px rgba(0,0,0,0.04)",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "16px",
+        }}
+      >
         <div style={{ width: "350px", maxWidth: "100%" }}>
           <Input
             etiqueta="Buscar medicamento"
@@ -113,64 +164,141 @@ export default function MedicamentosPage() {
           />
         </div>
         <div style={{ fontSize: "12px", fontWeight: "600", color: "#64748b" }}>
-          Mostrando {medicamentosFiltrados.length} de {medicamentos.length} medicamentos
+          Mostrando {medicamentosFiltrados.length} de {medicamentos.length}{" "}
+          medicamentos
         </div>
       </div>
 
       {/* Grid de Tarjetas de Medicamentos */}
       {cargando ? (
-        <div style={{ backgroundColor: "#ffffff", padding: "40px", textAlign: "center", borderRadius: "12px", border: "1px solid #cbd5e1", color: "#94a3b8" }}>
+        <div
+          style={{
+            backgroundColor: "#ffffff",
+            padding: "40px",
+            textAlign: "center",
+            borderRadius: "12px",
+            border: "1px solid #cbd5e1",
+            color: "#94a3b8",
+          }}
+        >
           Cargando medicamentos...
         </div>
       ) : medicamentosFiltrados.length > 0 ? (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: "20px" }}>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
+            gap: "20px",
+          }}
+        >
           {medicamentosFiltrados.map((med) => (
             <div
               key={med.id_medicamento}
               style={{
                 backgroundColor: "#ffffff",
                 borderRadius: "12px",
-                border: "1px solid #cbd5e1", // Borde más marcado para separar del fondo
-                boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03)", // Sombra más definida
+                border: "1px solid #cbd5e1",
+                boxShadow:
+                  "0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03)",
                 padding: "20px",
                 display: "flex",
                 flexDirection: "column",
                 justifyContent: "space-between",
-                gap: "14px"
+                gap: "14px",
               }}
             >
               {/* Encabezado de la Tarjeta */}
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px" }}>
-                  <h3 style={{ fontSize: "16px", fontWeight: "700", color: "#0f172a", margin: 0 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "flex-start",
+                    gap: "8px",
+                  }}
+                >
+                  <h3
+                    style={{
+                      fontSize: "16px",
+                      fontWeight: "700",
+                      color: "#0f172a",
+                      margin: 0,
+                    }}
+                  >
                     {med.nombre_comercial || med.nombre_generico}
                   </h3>
-                  <span style={{ fontSize: "11px", fontFamily: "monospace", fontWeight: "600", color: "#2d5faa", backgroundColor: "#f0f4f8", padding: "2px 6px", borderRadius: "4px", border: "1px solid #cbd5e1" }}>
+                  <span
+                    style={{
+                      fontSize: "11px",
+                      fontFamily: "monospace",
+                      fontWeight: "600",
+                      color: "#2d5faa",
+                      backgroundColor: "#f0f4f8",
+                      padding: "2px 6px",
+                      borderRadius: "4px",
+                      border: "1px solid #cbd5e1",
+                    }}
+                  >
                     {med.codigo_cums}
                   </span>
                 </div>
-                <p style={{ fontSize: "12.5px", color: "#64748b", margin: "4px 0 0 0" }}>
+                <p
+                  style={{
+                    fontSize: "12.5px",
+                    color: "#64748b",
+                    margin: "4px 0 0 0",
+                  }}
+                >
                   Genérico: <strong>{med.nombre_generico}</strong>
                 </p>
               </div>
 
-              {/* Información detallada en bloque con mejor contraste */}
-              <div style={{ backgroundColor: "#f8fafc", padding: "12px", borderRadius: "8px", border: "1px solid #e2e8f0", display: "flex", flexDirection: "column", gap: "6px", fontSize: "12.5px", color: "#475569" }}>
+              {/* Información detallada */}
+              <div
+                style={{
+                  backgroundColor: "#f8fafc",
+                  padding: "12px",
+                  borderRadius: "8px",
+                  border: "1px solid #e2e8f0",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "6px",
+                  fontSize: "12.5px",
+                  color: "#475569",
+                }}
+              >
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span style={{ color: "#64748b" }}>Tipo:</span>
-                  <strong style={{ color: "#334155" }}>{med.tipo_medicamento}</strong>
+                  <strong style={{ color: "#334155" }}>
+                    {med.tipo_medicamento}
+                  </strong>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span style={{ color: "#64748b" }}>Stock Mínimo:</span>
-                  <strong style={{ color: "#334155" }}>{med.stock_minimo} un.</strong>
+                  <strong style={{ color: "#334155" }}>
+                    {med.stock_minimo} un.
+                  </strong>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span style={{ color: "#64748b" }}>Controlado:</span>
-                  <span style={{ fontWeight: "600", color: med.es_controlado ? "#7e22ce" : "#475569" }}>
+                  <span
+                    style={{
+                      fontWeight: "600",
+                      color: med.es_controlado ? "#7e22ce" : "#475569",
+                    }}
+                  >
                     {med.es_controlado ? "Sí" : "No"}
                   </span>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "4px", borderTop: "1px solid #e2e8f0" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    paddingTop: "4px",
+                    borderTop: "1px solid #e2e8f0",
+                  }}
+                >
                   <span style={{ color: "#64748b" }}>Estado:</span>
                   <span
                     style={{
@@ -187,27 +315,44 @@ export default function MedicamentosPage() {
                 </div>
               </div>
 
-              {/* Botón de acción */}
-              <div style={{ display: "flex", justifyContent: "flex-end", paddingTop: "4px" }}>
-                <Button
-                  variante="secundario"
-                  style={{ fontSize: "12px", padding: "6px 16px" }}
-                  onClick={() => alAbrirEditar(med)}
+              {/* Botón Editar solo visible para roles administrativos / farmacéuticos */}
+              {puedeGestionarCatalogo && (
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "flex-end",
+                    paddingTop: "4px",
+                  }}
                 >
-                  Editar
-                </Button>
-              </div>
+                  <Button
+                    variante="secundario"
+                    style={{ fontSize: "12px", padding: "6px 16px" }}
+                    onClick={() => alAbrirEditar(med)}
+                  >
+                    Editar
+                  </Button>
+                </div>
+              )}
             </div>
           ))}
         </div>
       ) : (
-        <div style={{ backgroundColor: "#ffffff", padding: "40px", textAlign: "center", borderRadius: "12px", border: "1px solid #cbd5e1", color: "#94a3b8" }}>
+        <div
+          style={{
+            backgroundColor: "#ffffff",
+            padding: "40px",
+            textAlign: "center",
+            borderRadius: "12px",
+            border: "1px solid #cbd5e1",
+            color: "#94a3b8",
+          }}
+        >
           No se encontraron medicamentos registrados.
         </div>
       )}
 
       {/* Modal Formulario */}
-      {modalAbierto && (
+      {modalAbierto && puedeGestionarCatalogo && (
         <MedicamentoForm
           medicamento={medicamentoSeleccionado}
           onCerrar={() => setModalAbierto(false)}

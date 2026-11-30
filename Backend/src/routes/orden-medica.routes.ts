@@ -10,14 +10,23 @@ import { validarId } from "../middlewares/validar.middleware";
 
 const router = Router();
 
+// Todas las rutas de órdenes requieren estar autenticado
 router.use(autenticar);
 
 router.get("/", validarFiltrosOrden, ordenMedicaController.listar);
 router.get("/:id", validarId, ordenMedicaController.obtener);
 router.get("/:id/medicamentos", validarId, detalleOrdenController.listarPorOrden);
 
+// Solo el rol de Médico puede crear una orden médica
 const soloMedico = autorizarRoles(ROLES.MEDICO);
-router.post("/", soloMedico, validarCrearOrden, auditarAccion("CREAR", "orden_medica"), ordenMedicaController.crear);
+router.post(
+  "/", 
+  soloMedico, 
+  validarCrearOrden, 
+  auditarAccion("CREAR", "orden_medica"), 
+  ordenMedicaController.crear
+);
+
 router.patch(
   "/:id/estado",
   autorizarRoles(ROLES.MEDICO, ROLES.ADMINISTRADOR),

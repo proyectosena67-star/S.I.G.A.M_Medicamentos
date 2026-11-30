@@ -11,6 +11,7 @@ import pacienteRoutes from "./paciente.routes";
 import rolRoutes from "./rol.routes";
 import usuarioRoutes from "./usuario.routes";
 import viaAdministracionRoutes from "./via-administracion.routes";
+import { estadisticasController } from "../controllers/estadisticas.controller";
 
 const router = Router();
 
@@ -30,6 +31,7 @@ router.get("/health", async (_req, res) => {
 });
 
 router.use("/auth", authRoutes);
+router.get("/kpis", estadisticasController.obtenerKpis);
 router.use("/usuarios", usuarioRoutes);
 router.use("/roles", rolRoutes);
 router.use("/pacientes", pacienteRoutes);
