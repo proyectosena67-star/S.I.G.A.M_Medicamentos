@@ -6,11 +6,13 @@ export const esquemaItemOrden = z.object({
   id_medicamento: idPositivo,
   id_via: idPositivo,
   id_presentacion: idPositivo,
+  dosis_cantidad: z.number().positive("La dosis debe ser mayor a 0"),
+  dosis_unidad: z.string().min(1, "La unidad de dosis es obligatoria"),
   frecuencia_horas: z.number().int().min(1, "Mínimo 1 hora").max(168, "Máximo 168 horas"),
   total_aplicaciones: z.number().int().min(1, "Mínimo 1 aplicación").max(500, "Máximo 500 aplicaciones"),
-  fecha_inicio: z.coerce.date({ invalid_type_error: "Fecha de inicio inválida" }).optional(),
   observaciones: texto(1, 500).optional(),
 });
+
 export interface ItemOrdenDto {
   id_medicamento: number;
   id_via: number;
@@ -20,14 +22,15 @@ export interface ItemOrdenDto {
   frecuencia_horas: number;
   total_aplicaciones: number;
   observaciones?: string;
-  fecha_inicio?: string | null; // Omitido por el médico, asignado por enfermería
-}
+  fecha_inicio_primera_aplicacion?: string; // <-- Nuevo campo opcional
+} 
 
 export const esquemaCrearOrden = z.object({
   id_paciente: idPositivo,
   detalles: texto(1, 500).optional(),
   medicamentos: z.array(esquemaItemOrden).min(1, "La orden debe tener al menos un medicamento").max(20),
 });
+
 export interface CrearOrdenDto {
   id_paciente: number;
   detalles?: string;

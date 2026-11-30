@@ -1,65 +1,137 @@
-import { ROLES } from "../config/constantes";
-import { UsuarioAutenticado } from "../models/auth.model";
-import { AsignarEnfermeroDto, FiltrosAplicacionDto, RegistrarAplicacionDto } from "../dtos/aplicacion.dto";
-import { CrearImagenDto } from "../dtos/aplicacion-imagen.dto";
-import { ErrorConflicto, ErrorNoEncontrado, ErrorProhibido, ErrorSolicitudInvalida } from "../errors/errores-http";
-import { aplicacionImagenRepository } from "../repositories/aplicacion-imagen.repository";
-import { aplicacionRepository } from "../repositories/aplicacion.repository";
-import { usuarioRepository } from "../repositories/usuario.repository";
+import { pool, ejecutarTransaccion } from "../data/base-datos";
+import { ErrorNoEncontrado, ErrorSolicitudInvalida } from "../errors/errores-http";
 
 export const aplicacionService = {
-  /** Un Enfermero solo ve sus aplicaciones; los demás roles ven todas. */
-  listar(filtros: FiltrosAplicacionDto, solicitante: UsuarioAutenticado) {
-    const filtrosFinales =
-      solicitante.rol === ROLES.ENFERMERO ? { ...filtros, id_enfermero: solicitante.id_usuario } : filtros;
-    return aplicacionRepository.listarConFiltros(filtrosFinales);
+  async listarAplicaciones(idUsuario: number, rolUsuario: string) {
+    const esJefeOAdmin =
+      rolUsuario === "Enfermero Jefe" ||
+      rolUsuario === "Administrador" ||
+      rolUsuario === "Medico";
+
+    let query = `
+      SELECT DISTINCT
+        a.id_aplicacion,
+        a.id_detalle_orden,
+        a.fecha_hora_programada,
+        a.fecha_hora_aplicacion,
+        a.estado,
+        a.observacion AS observaciones,
+        d.id_orden,
+        d.dosis_cantidad,
+        d.dosis_unidad,
+        d.frecuencia_horas,
+        d.total_aplicaciones,
+        m.nombre_generico AS medicamento_nombre,
+        m.nombre_comercial AS medicamento_comercial,
+        v.nombre AS via_administracion,
+        pr.nombre AS presentacion,
+        p.id_paciente,
+        p.nombres AS paciente_nombres,
+        p.apellidos AS paciente_apellidos,
+        p.documento AS paciente_documento
+      FROM aplicacion a
+      INNER JOIN detalle_orden d ON a.id_detalle_orden = d.id_detalle_orden
+      INNER JOIN orden_medica om ON d.id_orden = om.id_orden
+      INNER JOIN pacientes p ON om.id_paciente = p.id_paciente
+      INNER JOIN medicamentos m ON d.id_medicamento = m.id_medicamento
+      LEFT JOIN via_administracion v ON d.id_via = v.id_via
+      LEFT JOIN presentacion pr ON d.id_presentacion = pr.id_presentacion
+    `;
+
+    const params: any[] = [];
+
+    // Si NO es jefe o admin, filtramos por la tabla intermedia de asignación de enfermeros
+    if (!esJefeOAdmin) {
+      query += `
+        INNER JOIN asignacion_aplicacion aa ON a.id_aplicacion = aa.id_aplicacion
+        WHERE aa.id_enfermero = $1
+      `;
+      params.push(idUsuario);
+    }
+
+    query += ` ORDER BY a.fecha_hora_programada ASC NULLS FIRST, a.id_aplicacion ASC;`;
+
+    const { rows } = await pool.query(query, params);
+    return rows;
   },
 
-  async obtener(id: number) {
-    const aplicacion = await aplicacionRepository.buscarConDetalle(id);
-    if (!aplicacion) throw new ErrorNoEncontrado("Aplicación no encontrada");
-    const imagenes = await aplicacionImagenRepository.listarPorAplicacion(id);
-    return { ...aplicacion, imagenes };
+  async actualizarEstado(idAplicacion: number, estado: string, observaciones?: string) {
+    if (!estado) {
+      throw new ErrorSolicitudInvalida("El nuevo estado de la aplicación es obligatorio.");
+    }
+
+    const estadoNormalizado = estado.toLowerCase().trim();
+    const fechaAplicada = estadoNormalizado === "aplicada" || estadoNormalizado === "administrada" 
+      ? new Date() 
+      : null;
+
+    const query = `
+      UPDATE aplicacion
+      SET 
+        estado = $1,
+        fecha_hora_aplicacion = COALESCE($2, fecha_hora_aplicacion),
+        observacion = COALESCE($3, observacion)
+      WHERE id_aplicacion = $4
+      RETURNING *;
+    `;
+
+    const { rows } = await pool.query(query, [
+      estadoNormalizado,
+      fechaAplicada,
+      observaciones || null,
+      idAplicacion,
+    ]);
+
+    if (rows.length === 0) {
+      throw new ErrorNoEncontrado("No se encontró la aplicación médica especificada.");
+    }
+
+    return rows[0];
   },
 
-  async asignarEnfermero(id: number, datos: AsignarEnfermeroDto) {
-    const aplicacion = await aplicacionRepository.buscarPorId(id);
-    if (!aplicacion) throw new ErrorNoEncontrado("Aplicación no encontrada");
-    if (aplicacion.estado !== "pendiente") {
-      throw new ErrorConflicto("Solo se puede asignar enfermero a aplicaciones programadas");
+  async programarCronograma(idDetalleOrden: number, fechaInicio: string) {
+    if (!fechaInicio) {
+      throw new ErrorSolicitudInvalida("Debe proporcionar la fecha y hora de inicio para la primera aplicación.");
     }
 
-    const enfermero = await usuarioRepository.buscarPorId(datos.id_enfermero);
-    if (!enfermero || (enfermero.rol !== ROLES.ENFERMERO && enfermero.rol !== ROLES.ENFERMERO_JEFE)) {
-      throw new ErrorSolicitudInvalida("El usuario indicado no es parte del personal de enfermería");
-    }
-    if (!enfermero.estado) throw new ErrorSolicitudInvalida("El enfermero indicado está inactivo");
+    return await ejecutarTransaccion(async (client) => {
+      const resDetalle = await client.query(
+        `SELECT frecuencia_horas FROM detalle_orden WHERE id_detalle_orden = $1`,
+        [idDetalleOrden]
+      );
 
-    await aplicacionRepository.actualizar(id, { id_enfermero: datos.id_enfermero });
-    return this.obtener(id);
-  },
+      if (resDetalle.rows.length === 0) {
+        throw new ErrorNoEncontrado("El detalle de la orden médica no existe.");
+      }
 
-  async registrar(id: number, datos: RegistrarAplicacionDto, enfermero: UsuarioAutenticado) {
-    const aplicacion = await aplicacionRepository.buscarPorId(id);
-    if (!aplicacion) throw new ErrorNoEncontrado("Aplicación no encontrada");
-    if (aplicacion.estado !== "pendiente") {
-      throw new ErrorConflicto(`Esta aplicación ya fue registrada como ${aplicacion.estado}`);
-    }
-    if (aplicacion.id_enfermero && aplicacion.id_enfermero !== enfermero.id_usuario) {
-      throw new ErrorProhibido("Esta aplicación está asignada a otro enfermero");
-    }
+      const frecuenciaHoras = Number(resDetalle.rows[0].frecuencia_horas) || 8;
 
-    await aplicacionRepository.actualizar(id, {
-      id_enfermero: enfermero.id_usuario,
-      estado: datos.estado,
-      observacion: datos.observacion,
-      fecha_hora_aplicacion: new Date(),
+      const resAplicaciones = await client.query(
+        `SELECT id_aplicacion FROM aplicacion WHERE id_detalle_orden = $1 ORDER BY id_aplicacion ASC`,
+        [idDetalleOrden]
+      );
+
+      if (resAplicaciones.rows.length === 0) {
+        throw new ErrorNoEncontrado("No hay aplicaciones registradas para programar en este medicamento.");
+      }
+
+      const fechaBase = new Date(fechaInicio);
+
+      for (let i = 0; i < resAplicaciones.rows.length; i++) {
+        const fechaProgramada = new Date(
+          fechaBase.getTime() + i * frecuenciaHoras * 60 * 60 * 1000
+        );
+
+        await client.query(
+          `UPDATE aplicacion SET fecha_hora_programada = $1 WHERE id_aplicacion = $2`,
+          [fechaProgramada, resAplicaciones.rows[i].id_aplicacion]
+        );
+      }
+
+      return {
+        mensaje: "Cronograma de aplicaciones programado correctamente según la frecuencia.",
+        total_programadas: resAplicaciones.rows.length,
+      };
     });
-    return this.obtener(id);
-  },
-
-  async agregarImagen(idAplicacion: number, datos: CrearImagenDto) {
-    if (!(await aplicacionRepository.buscarPorId(idAplicacion))) throw new ErrorNoEncontrado("Aplicación no encontrada");
-    return aplicacionImagenRepository.crear({ id_aplicacion: idAplicacion, url: datos.url });
   },
 };

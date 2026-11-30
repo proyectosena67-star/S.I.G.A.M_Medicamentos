@@ -5,8 +5,8 @@ export const ordenMedicaController = {
   async listar(req: Request, res: Response, next: NextFunction) {
     try {
       const filtros = req.query;
-      const resultado = await ordenMedicaService.listar(filtros);
-      res.json(resultado);
+      const ordenes = await ordenMedicaService.listar(filtros);
+      res.json(ordenes);
     } catch (error) {
       next(error);
     }
@@ -22,10 +22,11 @@ export const ordenMedicaController = {
     }
   },
 
-  async crear(req: Request, res: Response, next: NextFunction) {
+async crear(req: Request, res: Response, next: NextFunction) {
     try {
-      // El id del médico se extrae del token de sesión autenticado
-      const idMedico = req.usuario?.id_usuario;
+      const usuarioReq = (req as any).usuario || {};
+      const idMedico = Number(usuarioReq.id_usuario || usuarioReq.id || 0);
+      
       if (!idMedico) {
         return res.status(401).json({ mensaje: "Usuario no autenticado o rol inválido" });
       }

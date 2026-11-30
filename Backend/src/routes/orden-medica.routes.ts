@@ -7,6 +7,7 @@ import { autenticar } from "../middlewares/autenticacion.middleware";
 import { autorizarRoles } from "../middlewares/autorizacion.middleware";
 import { validarCrearOrden, validarEstadoOrden, validarFiltrosOrden } from "../middlewares/orden-medica.middleware";
 import { validarId } from "../middlewares/validar.middleware";
+import { ordenMedicaService } from "../services/orden-medica.service";
 
 const router = Router();
 
@@ -30,10 +31,25 @@ router.post(
 router.patch(
   "/:id/estado",
   autorizarRoles(ROLES.MEDICO, ROLES.ADMINISTRADOR),
-  validarId,
-  validarEstadoOrden,
-  auditarAccion("CAMBIAR_ESTADO", "orden_medica"),
   ordenMedicaController.cambiarEstado
+);
+
+// Ruta para reasignar turno (exclusiva para Enfermera Jefe y Administrador)
+router.patch(
+  "/:id/reasignar-turno", 
+  autenticar, 
+  autorizarRoles(ROLES.ENFERMERO_JEFE, ROLES.ADMINISTRADOR), 
+  async (req, res, next) => {
+    try {
+      const idOrden = Number(req.params.id);
+      const { id_enfermero } = req.body;
+      const rolUsuario = req.usuario?.rol || "";
+      const resultado = await ordenMedicaService.actualizarTurnoOEnfermeroAsignado(idOrden, id_enfermero, rolUsuario);
+      res.json(resultado);
+    } catch (error) {
+      next(error);
+    }
+  }
 );
 
 export default router;

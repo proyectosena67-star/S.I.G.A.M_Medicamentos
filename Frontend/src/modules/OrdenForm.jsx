@@ -2,13 +2,14 @@ import { useState, useEffect } from "react";
 import Button from "../components/UI/Button";
 import Input from "../components/UI/Input";
 import Alert from "../components/UI/Alert";
+import { api } from "../services/api";
 import { pacienteService } from "../services/pacienteService";
 import { medicamentoService } from "../services/medicamentoService";
-import { ordenService } from "../services/ordenService";
 
 export default function OrdenForm({ onCerrar, onGuardado }) {
   const [pacientes, setPacientes] = useState([]);
   const [medicamentosCatalogo, setMedicamentosCatalogo] = useState([]);
+  const [lotesCatalogo, setLotesCatalogo] = useState([]);
   
   const [idPaciente, setIdPaciente] = useState("");
   const [detallesOrden, setDetallesOrden] = useState("");
@@ -16,8 +17,8 @@ export default function OrdenForm({ onCerrar, onGuardado }) {
   const [medicamentosOrden, setMedicamentosOrden] = useState([
     {
       id_medicamento: "",
-      id_via: 1,
-      id_presentacion: 1,
+      id_via: "",
+      id_presentacion: "",
       dosis_cantidad: "",
       dosis_unidad: "mg",
       frecuencia_horas: 8,
@@ -32,14 +33,25 @@ export default function OrdenForm({ onCerrar, onGuardado }) {
   useEffect(() => {
     async function cargarCatalogos() {
       try {
-        const [listaPacientes, listaMedicamentos] = await Promise.all([
+        const [listaPacientes, listaMedicamentos, listaLotes] = await Promise.all([
           pacienteService.listar(),
-          medicamentoService.listar()
+          medicamentoService.listar(),
+          api.get("/lotes")
         ]);
-        setPacientes(Array.isArray(listaPacientes) ? listaPacientes : []);
-        setMedicamentosCatalogo(Array.isArray(listaMedicamentos) ? listaMedicamentos : []);
+
+        const asegurarArray = (res) => {
+          if (Array.isArray(res)) return res;
+          if (res && Array.isArray(res.data)) return res.data;
+          if (res && Array.isArray(res.rows)) return res.rows;
+          return [];
+        };
+
+        setPacientes(asegurarArray(listaPacientes));
+        setMedicamentosCatalogo(asegurarArray(listaMedicamentos));
+        setLotesCatalogo(asegurarArray(listaLotes));
       } catch (err) {
-        setError("No se pudieron cargar los datos iniciales.");
+        console.error("Error al cargar catálogos:", err);
+        setError("No se pudieron cargar los datos iniciales y catálogos.");
       }
     }
     cargarCatalogos();
@@ -50,8 +62,8 @@ export default function OrdenForm({ onCerrar, onGuardado }) {
       ...medicamentosOrden,
       {
         id_medicamento: "",
-        id_via: 1,
-        id_presentacion: 1,
+        id_via: "",
+        id_presentacion: "",
         dosis_cantidad: "",
         dosis_unidad: "mg",
         frecuencia_horas: 8,
@@ -69,6 +81,23 @@ export default function OrdenForm({ onCerrar, onGuardado }) {
   const actualizarItem = (index, campo, valor) => {
     const nuevaLista = [...medicamentosOrden];
     nuevaLista[index][campo] = valor;
+
+    // Al seleccionar el medicamento, buscamos su lote asociado de forma automática y silenciosa
+    if (campo === "id_medicamento") {
+      const loteEncontrado = lotesCatalogo.find(
+        (l) => String(l.id_medicamento) === String(valor)
+      );
+
+      if (loteEncontrado) {
+        nuevaLista[index].id_via = loteEncontrado.id_via ? Number(loteEncontrado.id_via) : 1;
+        nuevaLista[index].id_presentacion = loteEncontrado.id_presentacion ? Number(loteEncontrado.id_presentacion) : 1;
+      } else {
+        // Valores por defecto seguros si el lote no se encuentra en memoria
+        nuevaLista[index].id_via = 1;
+        nuevaLista[index].id_presentacion = 1;
+      }
+    }
+
     setMedicamentosOrden(nuevaLista);
   };
 
@@ -101,19 +130,31 @@ export default function OrdenForm({ onCerrar, onGuardado }) {
     try {
       const datosEnvio = {
         id_paciente: Number(idPaciente),
-        detalles: detallesOrden,
-        medicamentos: medicamentosOrden.map(item => ({
-          ...item,
-          id_medicamento: Number(item.id_medicamento),
-          id_via: Number(item.id_via),
-          id_presentacion: Number(item.id_presentacion),
-          dosis_cantidad: Number(item.dosis_cantidad),
-          frecuencia_horas: Number(item.frecuencia_horas),
-          total_aplicaciones: Number(item.total_aplicaciones)
-        }))
+        ...(detallesOrden && detallesOrden.trim() !== "" && { detalles: detallesOrden.trim() }),
+        medicamentos: medicamentosOrden.map(item => {
+          // Aseguramos que vía y presentación se envíen con datos válidos del lote o un respaldo por defecto
+          const idViaFinal = item.id_via ? Number(item.id_via) : 1;
+          const idPresFinal = item.id_presentacion ? Number(item.id_presentacion) : 1;
+
+          const medicamentoObj = {
+            id_medicamento: Number(item.id_medicamento),
+            id_via: idViaFinal,
+            id_presentacion: idPresFinal,
+            dosis_cantidad: Number(item.dosis_cantidad),
+            dosis_unidad: item.dosis_unidad,
+            frecuencia_horas: Number(item.frecuencia_horas),
+            total_aplicaciones: Number(item.total_aplicaciones),
+          };
+
+          if (item.observaciones && item.observaciones.trim() !== "") {
+            medicamentoObj.observaciones = item.observaciones.trim();
+          }
+
+          return medicamentoObj;
+        })
       };
 
-      await ordenService.crear(datosEnvio);
+      await api.post("/ordenes", datosEnvio);
       onGuardado();
     } catch (err) {
       setError(err.message || "Error al registrar la orden médica.");
@@ -128,7 +169,7 @@ export default function OrdenForm({ onCerrar, onGuardado }) {
         
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px", borderBottom: "1px solid #e2e8f0", paddingBottom: "12px" }}>
           <h2 style={{ margin: 0, fontSize: "1.25rem", color: "#0f172a" }}>Nueva Orden Médica</h2>
-          <Button variante="secundario" tamano="sm" onClick={onCerrar}>Cerrar</Button>
+          <Button tipo="button" variante="secundario" tamano="sm" onClick={onCerrar}>Cerrar</Button>
         </div>
 
         {error && <Alert tono="error" style={{ marginBottom: "16px" }}>{error}</Alert>}
@@ -156,7 +197,7 @@ export default function OrdenForm({ onCerrar, onGuardado }) {
 
           <div>
             <Input
-              etiqueta="Diagnóstico o Observaciones generales"
+              etiqueta="Detalles o Diagnóstico general"
               placeholder="Ej. Paciente con cuadro clínico..."
               value={detallesOrden}
               onChange={(e) => setDetallesOrden(e.target.value)}
@@ -183,37 +224,22 @@ export default function OrdenForm({ onCerrar, onGuardado }) {
                 )}
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "12px" }}>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "600", marginBottom: "4px" }}>Medicamento (*)</label>
-                  <select
-                    value={item.id_medicamento}
-                    onChange={(e) => actualizarItem(index, "id_medicamento", e.target.value)}
-                    style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
-                    required
-                  >
-                    <option value="">Seleccione fármaco...</option>
-                    {medicamentosCatalogo.map((m) => (
-                      <option key={m.id_medicamento} value={m.id_medicamento}>
-                        {m.nombre_generico} ({m.nombre_comercial})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "600", marginBottom: "4px" }}>Vía (*)</label>
-                  <select
-                    value={item.id_via}
-                    onChange={(e) => actualizarItem(index, "id_via", e.target.value)}
-                    style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
-                  >
-                    <option value={1}>Oral</option>
-                    <option value={2}>Intravenosa</option>
-                    <option value={3}>Intramuscular</option>
-                    <option value={4}>Subcutánea</option>
-                  </select>
-                </div>
+              {/* Selector de medicamento limpio a lo ancho */}
+              <div>
+                <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "600", marginBottom: "4px" }}>Medicamento (*)</label>
+                <select
+                  value={item.id_medicamento}
+                  onChange={(e) => actualizarItem(index, "id_medicamento", e.target.value)}
+                  style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.9rem" }}
+                  required
+                >
+                  <option value="">Seleccione fármaco del catálogo...</option>
+                  {medicamentosCatalogo.map((m) => (
+                    <option key={m.id_medicamento} value={m.id_medicamento}>
+                      {m.nombre_generico} ({m.nombre_comercial})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
@@ -287,7 +313,13 @@ export default function OrdenForm({ onCerrar, onGuardado }) {
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "12px", marginTop: "10px" }}>
             <Button tipo="button" variante="secundario" onClick={onCerrar}>Cancelar</Button>
-            <Button tipo="submit" cargando={cargando}>Guardar Orden Médica</Button>
+            <button 
+              type="submit"
+              disabled={cargando}
+              style={{ padding: "10px 20px", borderRadius: "8px", border: "none", background: "#2C5FAD", color: "#fff", fontWeight: "600", cursor: "pointer" }}
+            >
+              {cargando ? "Guardando..." : "Guardar Orden Médica"}
+            </button>
           </div>
 
         </form>

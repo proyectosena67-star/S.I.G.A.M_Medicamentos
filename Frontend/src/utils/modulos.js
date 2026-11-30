@@ -9,15 +9,14 @@ export const ROLES = {
 const { ADMINISTRADOR, MEDICO, ENFERMERO_JEFE, ENFERMERO, FARMACEUTICO } = ROLES;
 
 export const MODULOS = [
-  { ruta: "/usuarios", titulo: "Usuarios", roles: [ADMINISTRADOR] },
-  { ruta: "/pacientes", titulo: "Pacientes", roles: [ADMINISTRADOR, MEDICO] },
-  { ruta: "/medicamentos", titulo: "Medicamentos", roles: [ADMINISTRADOR, FARMACEUTICO, ENFERMERO, ENFERMERO_JEFE, MEDICO] }, // Permitir consulta al enfermero
-  { ruta: "/lotes", titulo: "Lotes", roles: [ADMINISTRADOR, FARMACEUTICO] },
-  { ruta: "/ordenes", titulo: "Órdenes médicas", roles: [MEDICO, ENFERMERO_JEFE] },
-  { ruta: "/cronograma", titulo: "Cronograma de Turnos", roles: [ENFERMERO_JEFE] }, // Exclusivo Enfermero Jefe
-  { ruta: "/aplicaciones", titulo: "Aplicaciones", roles: [ENFERMERO_JEFE, ENFERMERO] },
-  { ruta: "/dispensaciones", titulo: "Dispensaciones", roles: [FARMACEUTICO] }, // Quitada al Enfermero Jefe
-  { ruta: "/auditoria", titulo: "Auditoría", roles: [ADMINISTRADOR] },
+  { ruta: "/pacientes", titulo: "Pacientes", roles: ["Administrador", "Médico", "Enfermero Jefe"] },
+  { ruta: "/medicamentos", titulo: "Medicamentos", roles: ["Administrador", "Farmacéutico"] },
+  { ruta: "/lotes", titulo: "Lotes", roles: ["Administrador", "Farmacéutico"] },
+  { ruta: "/usuarios", titulo: "Usuarios", roles: ["Administrador"] },
+  { ruta: "/dispensaciones", titulo: "Dispensaciones", roles: ["Administrador", "Farmacéutico"] },
+  { ruta: "/ordenes", titulo: "Órdenes Médicas", roles: ["Médico", "Enfermero Jefe"] },
+  { ruta: "/cronograma", titulo: "Cronograma de Turnos", roles: ["Administrador", "Enfermero Jefe", "Enfermero"] },
+  { ruta: "/aplicaciones", titulo: "Aplicaciones", roles: ["Administrador", "Enfermero Jefe", "Enfermero"] },
 ];
 
 export function menuParaRol(rol) {
