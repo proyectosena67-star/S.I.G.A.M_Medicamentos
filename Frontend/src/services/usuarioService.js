@@ -38,16 +38,22 @@ export const usuarioService = {
     return data; 
   },
 
-  async actualizar(id, datos) {
-    const res = await fetch(`${API_URL}/usuarios/${id}`, {
-      method: "PATCH",
-      headers: obtenerHeaders(),
-      body: JSON.stringify(datos),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Error al actualizar usuario");
-    return data;
-  },
+async actualizar(id, datos) {
+  const res = await fetch(`${API_URL}/usuarios/${id}`, {
+    method: "PATCH",
+    headers: obtenerHeaders(),
+    body: JSON.stringify(datos),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detalleTexto = Array.isArray(data.detalles)
+      ? data.detalles.map((d) => `${d.campo}: ${d.mensaje}`).join(", ")
+      : "";
+    const baseMsg = data.mensaje || data.message || data.error || "Error al actualizar usuario";
+    throw new Error(detalleTexto ? `${baseMsg} (${detalleTexto})` : baseMsg);
+  }
+  return data;
+},
 
   async cambiarEstado(id, estado) {
     const res = await fetch(`${API_URL}/usuarios/${id}/estado`, {

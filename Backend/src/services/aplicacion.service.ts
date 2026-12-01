@@ -1,136 +1,186 @@
-import { pool, ejecutarTransaccion } from "../data/base-datos";
+import { ejecutarTransaccion, pool } from "../data/base-datos";
 import { ErrorNoEncontrado, ErrorSolicitudInvalida } from "../errors/errores-http";
+import { aplicacionRepository } from "../repositories/aplicacion.repository";
+import { FiltrosAplicacionDto } from "../dtos/aplicacion.dto";
 
 export const aplicacionService = {
   async listarAplicaciones(idUsuario: number, rolUsuario: string) {
-    const esJefeOAdmin =
-      rolUsuario === "Enfermero Jefe" ||
-      rolUsuario === "Administrador" ||
-      rolUsuario === "Medico";
+    const rolLower = String(rolUsuario || "").toLowerCase().trim();
+    const esEnfermeroRegular =
+      rolLower.includes("enfermero") && !rolLower.includes("jefe") && !rolLower.includes("admin");
 
-    let query = `
-      SELECT DISTINCT
-        a.id_aplicacion,
-        a.id_detalle_orden,
-        a.fecha_hora_programada,
-        a.fecha_hora_aplicacion,
-        a.estado,
-        a.observacion AS observaciones,
-        d.id_orden,
-        d.dosis_cantidad,
-        d.dosis_unidad,
-        d.frecuencia_horas,
-        d.total_aplicaciones,
-        m.nombre_generico AS medicamento_nombre,
-        m.nombre_comercial AS medicamento_comercial,
-        v.nombre AS via_administracion,
-        pr.nombre AS presentacion,
-        p.id_paciente,
-        p.nombres AS paciente_nombres,
-        p.apellidos AS paciente_apellidos,
-        p.documento AS paciente_documento
-      FROM aplicacion a
-      INNER JOIN detalle_orden d ON a.id_detalle_orden = d.id_detalle_orden
-      INNER JOIN orden_medica om ON d.id_orden = om.id_orden
-      INNER JOIN pacientes p ON om.id_paciente = p.id_paciente
-      INNER JOIN medicamentos m ON d.id_medicamento = m.id_medicamento
-      LEFT JOIN via_administracion v ON d.id_via = v.id_via
-      LEFT JOIN presentacion pr ON d.id_presentacion = pr.id_presentacion
-    `;
-
-    const params: any[] = [];
-
-    // Si NO es jefe o admin, filtramos por la tabla intermedia de asignación de enfermeros
-    if (!esJefeOAdmin) {
-      query += `
-        INNER JOIN asignacion_aplicacion aa ON a.id_aplicacion = aa.id_aplicacion
-        WHERE aa.id_enfermero = $1
-      `;
-      params.push(idUsuario);
+    const filtros: FiltrosAplicacionDto = {};
+    if (esEnfermeroRegular && idUsuario > 0) {
+      filtros.id_enfermero = idUsuario;
     }
 
-    query += ` ORDER BY a.fecha_hora_programada ASC NULLS FIRST, a.id_aplicacion ASC;`;
-
-    const { rows } = await pool.query(query, params);
-    return rows;
+    return await aplicacionRepository.listarConFiltros(filtros);
   },
 
   async actualizarEstado(idAplicacion: number, estado: string, observaciones?: string) {
-    if (!estado) {
-      throw new ErrorSolicitudInvalida("El nuevo estado de la aplicación es obligatorio.");
+    if (!idAplicacion || !estado) {
+      throw new ErrorSolicitudInvalida("El ID de aplicación y el nuevo estado son obligatorios.");
     }
 
-    const estadoNormalizado = estado.toLowerCase().trim();
-    const fechaAplicada = estadoNormalizado === "aplicada" || estadoNormalizado === "administrada" 
-      ? new Date() 
-      : null;
+    const estadoLower = estado.toLowerCase().trim();
+    const fechaAplicacion = estadoLower === "aplicada" ? new Date() : null;
 
-    const query = `
-      UPDATE aplicacion
-      SET 
-        estado = $1,
-        fecha_hora_aplicacion = COALESCE($2, fecha_hora_aplicacion),
-        observacion = COALESCE($3, observacion)
-      WHERE id_aplicacion = $4
-      RETURNING *;
-    `;
+    return await ejecutarTransaccion(async (client) => {
+      // 1. Actualizar el estado de la aplicación
+      const queryApp = `
+        UPDATE aplicacion
+        SET estado = $1,
+            observacion = COALESCE($2, observacion),
+            fecha_hora_aplicacion = COALESCE($3, fecha_hora_aplicacion)
+        WHERE id_aplicacion = $4
+        RETURNING *;
+      `;
 
-    const { rows } = await pool.query(query, [
-      estadoNormalizado,
-      fechaAplicada,
-      observaciones || null,
-      idAplicacion,
-    ]);
+      const resApp = await client.query(queryApp, [
+        estadoLower,
+        observaciones || null,
+        fechaAplicacion,
+        idAplicacion,
+      ]);
 
-    if (rows.length === 0) {
-      throw new ErrorNoEncontrado("No se encontró la aplicación médica especificada.");
-    }
+      if (resApp.rows.length === 0) {
+        throw new ErrorNoEncontrado("La aplicación médica solicitada no existe.");
+      }
 
-    return rows[0];
+      const aplicacionActualizada = resApp.rows[0];
+
+      // 2. Si la aplicación fue marcada como 'aplicada', comprobamos si debemos pasar la orden a 'en_proceso'
+      if (estadoLower === "aplicada") {
+        const queryOrdenInfo = `
+          SELECT om.id_orden, om.estado AS estado_orden
+          FROM aplicacion a
+          JOIN detalle_orden dt ON a.id_detalle_orden = dt.id_detalle_orden
+          JOIN orden_medica om ON dt.id_orden = om.id_orden
+          WHERE a.id_aplicacion = $1;
+        `;
+        const resOrdenInfo = await client.query(queryOrdenInfo, [idAplicacion]);
+
+        if (resOrdenInfo.rows.length > 0) {
+          const { id_orden, estado_orden } = resOrdenInfo.rows[0];
+
+          if (estado_orden === "programada" || estado_orden === "activa") {
+            await client.query(
+              `UPDATE orden_medica SET estado = 'en_proceso' WHERE id_orden = $1`,
+              [id_orden]
+            );
+          }
+        }
+      }
+
+      return aplicacionActualizada;
+    });
   },
 
-  async programarCronograma(idDetalleOrden: number, fechaInicio: string) {
-    if (!fechaInicio) {
-      throw new ErrorSolicitudInvalida("Debe proporcionar la fecha y hora de inicio para la primera aplicación.");
+async asignarEnfermeroManual(idAplicacion: number, idEnfermero: number) {
+    if (!idAplicacion || !idEnfermero) {
+      throw new ErrorSolicitudInvalida("El ID de aplicación y el ID del enfermero son obligatorios.");
     }
 
     return await ejecutarTransaccion(async (client) => {
-      const resDetalle = await client.query(
-        `SELECT frecuencia_horas FROM detalle_orden WHERE id_detalle_orden = $1`,
-        [idDetalleOrden]
+      // 1. Verificar que la aplicación exista
+      const checkApp = await client.query(
+        `SELECT id_aplicacion FROM aplicacion WHERE id_aplicacion = $1`,
+        [idAplicacion]
       );
+      if (checkApp.rows.length === 0) {
+        throw new ErrorNoEncontrado("La aplicación médica solicitada no existe.");
+      }
+
+      // 2. Verificar que el usuario enfermero exista
+      const checkEnf = await client.query(
+        `SELECT id_usuario FROM usuarios WHERE id_usuario = $1`,
+        [idEnfermero]
+      );
+      if (checkEnf.rows.length === 0) {
+        throw new ErrorNoEncontrado("El usuario enfermero seleccionado no existe.");
+      }
+
+      // 3. Comprobar si ya existe una asignación previa para esta aplicación
+      const checkAsignacion = await client.query(
+        `SELECT id_asignacion FROM asignacion_aplicacion WHERE id_aplicacion = $1`,
+        [idAplicacion]
+      );
+
+      let resAsignacion;
+      if (checkAsignacion.rows.length > 0) {
+        // Actualizar el enfermero asignado si ya existía registro
+        const updateQuery = `
+          UPDATE asignacion_aplicacion 
+          SET id_enfermero = $1 
+          WHERE id_aplicacion = $2 
+          RETURNING *;
+        `;
+        resAsignacion = await client.query(updateQuery, [idEnfermero, idAplicacion]);
+      } else {
+        // Insertar nuevo registro si no existía
+        const insertQuery = `
+          INSERT INTO asignacion_aplicacion (id_aplicacion, id_enfermero)
+          VALUES ($1, $2)
+          RETURNING *;
+        `;
+        resAsignacion = await client.query(insertQuery, [idAplicacion, idEnfermero]);
+      }
+
+      return resAsignacion.rows[0];
+    });
+  },
+
+  async programarCronogramaYGenerarAplicaciones(idDetalleOrden: number, fechaInicio: string) {
+    if (!fechaInicio) {
+      throw new ErrorSolicitudInvalida("Debe proporcionar la fecha y hora de inicio del tratamiento.");
+    }
+
+    return await ejecutarTransaccion(async (client) => {
+      const updateDetalle = `
+        UPDATE detalle_orden 
+        SET fecha_inicio = $1 
+        WHERE id_detalle_orden = $2 
+        RETURNING id_orden, frecuencia_horas, total_aplicaciones;
+      `;
+      const resDetalle = await client.query(updateDetalle, [fechaInicio, idDetalleOrden]);
 
       if (resDetalle.rows.length === 0) {
         throw new ErrorNoEncontrado("El detalle de la orden médica no existe.");
       }
 
-      const frecuenciaHoras = Number(resDetalle.rows[0].frecuencia_horas) || 8;
+      const { id_orden, frecuencia_horas, total_aplicaciones } = resDetalle.rows[0];
 
-      const resAplicaciones = await client.query(
-        `SELECT id_aplicacion FROM aplicacion WHERE id_detalle_orden = $1 ORDER BY id_aplicacion ASC`,
-        [idDetalleOrden]
+      await client.query(
+        `UPDATE orden_medica SET estado = 'programada' WHERE id_orden = $1`,
+        [id_orden]
       );
 
-      if (resAplicaciones.rows.length === 0) {
-        throw new ErrorNoEncontrado("No hay aplicaciones registradas para programar en este medicamento.");
-      }
+      const freqHoras = Number(frecuencia_horas) || 8;
+      const totalDosis = Number(total_aplicaciones) || 1;
+
+      await client.query(`DELETE FROM aplicacion WHERE id_detalle_orden = $1`, [idDetalleOrden]);
 
       const fechaBase = new Date(fechaInicio);
+      const aplicacionesCreadas = [];
 
-      for (let i = 0; i < resAplicaciones.rows.length; i++) {
+      for (let i = 0; i < totalDosis; i++) {
         const fechaProgramada = new Date(
-          fechaBase.getTime() + i * frecuenciaHoras * 60 * 60 * 1000
+          fechaBase.getTime() + i * freqHoras * 60 * 60 * 1000
         );
 
-        await client.query(
-          `UPDATE aplicacion SET fecha_hora_programada = $1 WHERE id_aplicacion = $2`,
-          [fechaProgramada, resAplicaciones.rows[i].id_aplicacion]
-        );
+        const queryAplicacion = `
+          INSERT INTO aplicacion (id_detalle_orden, fecha_hora_programada, estado, observacion)
+          VALUES ($1, $2, 'pendiente', 'Pendiente de aplicación')
+          RETURNING *;
+        `;
+        const resApp = await client.query(queryAplicacion, [idDetalleOrden, fechaProgramada]);
+        aplicacionesCreadas.push(resApp.rows[0]);
       }
 
       return {
-        mensaje: "Cronograma de aplicaciones programado correctamente según la frecuencia.",
-        total_programadas: resAplicaciones.rows.length,
+        mensaje: "Fecha de inicio asignada y cronograma de aplicaciones generado con éxito.",
+        total_aplicaciones_generadas: aplicacionesCreadas.length,
+        aplicaciones: aplicacionesCreadas,
       };
     });
   },
