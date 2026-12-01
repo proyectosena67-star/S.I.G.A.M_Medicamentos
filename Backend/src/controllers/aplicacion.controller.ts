@@ -26,5 +26,17 @@ export const aplicacionController = {
     } catch (error) {
       next(error);
     }
+  },
+
+  async asignarEnfermeroManual(req: Request, res: Response, next: NextFunction) {
+    try {
+      const idAplicacion = Number(req.params.id);
+      const { id_enfermero } = req.body;
+
+      const resultado = await aplicacionService.asignarEnfermeroManual(idAplicacion, Number(id_enfermero));
+      res.json({ mensaje: "Enfermero asignado de forma manual con éxito", asignacion: resultado });
+    } catch (error) {
+      next(error);
+    }
   }
 };

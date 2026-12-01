@@ -13,6 +13,6 @@ router.use(autenticar);
 
 router.get("/", autorizarRoles(ROLES.ADMINISTRADOR, ROLES.FARMACEUTICO, ROLES.ENFERMERO_JEFE), validarFiltrosDispensacion, dispensacionController.listar);
 router.get("/:id", autorizarRoles(ROLES.ADMINISTRADOR, ROLES.FARMACEUTICO, ROLES.ENFERMERO_JEFE), validarId, dispensacionController.obtener);
-router.post("/", autorizarRoles(ROLES.FARMACEUTICO), validarCrearDispensacion, auditarAccion("CREAR", "dispensaciones"), dispensacionController.crear);
+router.post("/", autorizarRoles(ROLES.FARMACEUTICO, ROLES.ADMINISTRADOR), validarCrearDispensacion, auditarAccion("CREAR", "dispensaciones"), dispensacionController.crear);
 
 export default router;

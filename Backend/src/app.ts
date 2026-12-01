@@ -13,6 +13,13 @@ import aplicacionesRutas from "./routes/aplicacion.routes";
 import catalogoRoutes from "./routes/catalogo.routes";
 
 export const app = express();
+app.set("etag", false);
+app.use((req, res, next) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  next();
+});
 
 // Configuración de proxy (única vez)
 app.set("trust proxy", esProduccion ? 1 : false);

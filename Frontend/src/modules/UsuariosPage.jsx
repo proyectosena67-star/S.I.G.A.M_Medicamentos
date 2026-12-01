@@ -110,38 +110,68 @@ export default function UsuariosPage() {
   };
 
 const handleSubmit = async (e) => {
-    e.preventDefault(); // <-- Vital para que el formulario no recargue la página
-    setError("");
+  e.preventDefault();
+  setError("");
 
-    try {
-      if (modoEdicion) {
-        await usuarioService.actualizar(usuarioSeleccionado.id_usuario, form);
-        setMensajeExito("Usuario actualizado correctamente.");
-        setModalAbierto(false);
-        cargarUsuarios();
-      } else {
-        const respuesta = await usuarioService.crear(form);
-        
-        console.log("Respuesta completa del backend al crear:", respuesta); // Útil para depurar en F12
+  const correoLimpio = form.correo?.trim() || "";
+  const telefonoLimpio = form.telefono?.trim() || "";
+  const especialidadLimpia = form.especialidad?.trim() || "";
 
-        // Verificamos dónde viene la contraseña temporal según la estructura que devuelva el servidor
-        const passwordGenerada = respuesta.data?.passwordTemporal || respuesta.passwordTemporal;
+  if (!correoLimpio) {
+    setError("El correo electrónico es obligatorio.");
+    return;
+  }
 
-        if (passwordGenerada) {
-          setPasswordCreada(passwordGenerada);
-          setMensajeExito("¡Usuario creado con éxito!");
-        } else {
-          // Si por alguna razón el backend no la devolvió explícitamente pero guardó bien
-          setError("El usuario se creó, pero no se pudo capturar la contraseña temporal. Revisa la consola.");
-        }
-        
-        cargarUsuarios();
-      }
-    } catch (err) {
-      console.error("Error al enviar formulario:", err);
-      setError(err.message || "Error al procesar la solicitud");
-    }
+  if (!telefonoLimpio) {
+    setError("El teléfono es obligatorio.");
+    return;
+  }
+
+  if (telefonoLimpio.length < 7) {
+    setError("El teléfono debe tener al menos 7 dígitos.");
+    return;
+  }
+
+  if (!especialidadLimpia) {
+    setError("La especialidad es obligatoria.");
+    return;
+  }
+
+  const payload = {
+    ...form,
+    id_rol: Number(form.id_rol),
+    nombres: form.nombres?.trim(),
+    apellidos: form.apellidos?.trim(),
+    documento: form.documento?.trim(),
+    correo: correoLimpio,
+    telefono: telefonoLimpio,
+    especialidad: especialidadLimpia,
   };
+
+  try {
+    if (modoEdicion) {
+      await usuarioService.actualizar(usuarioSeleccionado.id_usuario, payload);
+      setMensajeExito("Usuario actualizado correctamente.");
+      setModalAbierto(false);
+      cargarUsuarios();
+    } else {
+      const respuesta = await usuarioService.crear(payload);
+      const passwordGenerada = respuesta.data?.passwordTemporal || respuesta.passwordTemporal;
+
+      if (passwordGenerada) {
+        setPasswordCreada(passwordGenerada);
+        setMensajeExito("¡Usuario creado con éxito!");
+      } else {
+        setError("El usuario se creó, pero no se pudo capturar la contraseña temporal.");
+      }
+
+      cargarUsuarios();
+    }
+  } catch (err) {
+    console.error("Error al enviar formulario:", err);
+    setError(err.message || "Error al procesar la solicitud");
+  }
+};
 
   const cambiarEstadoUsuario = async (id, estadoActual) => {
     if (!window.confirm(`¿Estás seguro de ${estadoActual ? "desactivar" : "activar"} este usuario?`)) return;
@@ -313,31 +343,44 @@ const handleSubmit = async (e) => {
                   <Input etiqueta="Apellidos" value={form.apellidos} onChange={(e) => setForm({...form, apellidos: e.target.value})} required />
                 </div>
 
-                <Input etiqueta="Correo Electrónico" type="email" value={form.correo} onChange={(e) => setForm({...form, correo: e.target.value})} required />
+                <Input
+  etiqueta="Correo Electrónico"
+  type="email"
+  value={form.correo}
+  onChange={(e) => setForm({ ...form, correo: e.target.value })}
+  required
+/>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.85rem", fontWeight: "600", marginBottom: "4px" }}>Rol</label>
-                    <select 
-                      value={form.id_rol} 
-                      onChange={(e) => setForm({...form, id_rol: Number(e.target.value)})}
-                      style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
-                    >
-                      <option value={1}>1 - Administrador</option>
-                      <option value={2}>2 - Médico</option>
-                      <option value={3}>3 - Enfermero Jefe</option>
-                      <option value={4}>4 - Enfermero</option>
-                      <option value={5}>5 - Farmacéutico</option>
-                    </select>
-                  </div>
-                  <Input etiqueta="Teléfono" value={form.telefono} onChange={(e) => setForm({...form, telefono: e.target.value})} />
-                </div>
+<div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+  <div>
+    <label style={{ display: "block", fontSize: "0.85rem", fontWeight: "600", marginBottom: "4px" }}>Rol</label>
+    <select
+      value={form.id_rol}
+      onChange={(e) => setForm({ ...form, id_rol: Number(e.target.value) })}
+      style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
+    >
+      <option value={1}>1 - Administrador</option>
+      <option value={2}>2 - Médico</option>
+      <option value={3}>3 - Enfermero Jefe</option>
+      <option value={4}>4 - Enfermero</option>
+      <option value={5}>5 - Farmacéutico</option>
+    </select>
+  </div>
+  <Input
+    etiqueta="Teléfono"
+    type="tel"
+    minLength={7}
+    value={form.telefono}
+    onChange={(e) => setForm({ ...form, telefono: e.target.value })}
+    required
+  />
+</div>
 
-                <Input etiqueta="Especialidad (Opcional)" value={form.especialidad} onChange={(e) => setForm({...form, especialidad: e.target.value})} />
+                <Input etiqueta="Especialidad" value={form.especialidad} onChange={(e) => setForm({ ...form, especialidad: e.target.value })} required />
 
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "10px" }}>
                   <Button type="button" variante="secundario" onClick={() => setModalAbierto(false)}>Cancelar</Button>
-                  <Button type="button" onClick={handleSubmit}>Guardar y Generar Clave</Button>
+                  <Button type="submit">{modoEdicion ? "Guardar Cambios" : "Guardar y Generar Clave"}</Button>
                 </div>
 
               </form>

@@ -1,8 +1,8 @@
 /**
- * Conexión con el backend. Todas las pantallas usan este archivo para hablar con la API.
- * - Agrega el token a cada petición.
- * - Devuelve directamente el campo "data" de la respuesta { ok, data, mensaje }.
- * - Si algo falla, lanza un ErrorApi con el mensaje que envía el servidor.
+- Conexión con el backend. Todas las pantallas usan este archivo para hablar con la API.
+- - Agrega el token a cada petición.
+- - Devuelve el campo "data" si existe, o la respuesta completa si viene directa.
+- - Si algo falla, lanza un ErrorApi con el mensaje que envía el servidor.
  */
 const URL_BASE = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api";
 const CLAVE_TOKEN = "sigam_token";
@@ -80,7 +80,12 @@ async function solicitar(ruta, { metodo = "GET", cuerpo, parametros } = {}) {
     throw new ErrorApi(json?.mensaje ?? "Ocurrió un error inesperado", respuesta.status, json?.detalles);
   }
 
-  return json?.data ?? null;
+  // Soporte flexible: si viene envuelto en { data: ... }, lo extrae; si viene directo, lo devuelve tal cual.
+  if (json && typeof json === "object" && "data" in json) {
+    return json.data;
+  }
+
+  return json;
 }
 
 export const api = {
@@ -89,9 +94,10 @@ export const api = {
   patch: (ruta, cuerpo) => solicitar(ruta, { metodo: "PATCH", cuerpo }),
 };
 
+export default api;
+
 /**
- * Convierte los "detalles" de un error 400 en { campo: mensaje } para mostrarlos en cada campo del formulario.
- * Ejemplo: [{ campo: "correo", mensaje: "Correo inválido" }]  ->  { correo: "Correo inválido" }
+- Convierte los "detalles" de un error 400 en { campo: mensaje } para mostrarlos en cada campo del formulario.
  */
 export function mensajesPorCampo(error) {
   const campos = {};
